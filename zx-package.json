@@ -8,6 +8,7 @@
     "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
   },
   "entries": {
+    "buffers": { "source": "buffers.c", "kind": "library" },
     "calendar": { "source": "calendar.c", "kind": "library" },
     "stat": { "source": "stat.c", "kind": "library" },
     "html": { "source": "html.c", "kind": "library" },

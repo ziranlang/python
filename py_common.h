@@ -173,7 +173,20 @@ static int py_is_bytes(zx_value v) {
                    zxv_string("number"));
 }
 
+/* Python codecs require a contiguous buffer, unlike bytes(view) which
+ * materializes strided and reversed views in iteration order. */
+static zx_value py_contiguous_bytes(zx_value v) {
+  if (!py_absent(v) && zxv_truth(zxv_get(v, zxv_string("$buffer")))) {
+    if (zxv_as_number(zxv_get(v, zxv_string("$stride"))) != 1) {
+      py_throw("BufferError", "memoryview must be contiguous");
+    }
+    return zxv_method0(v, "$bytes");
+  }
+  return v;
+}
+
 static uint8_t *py_bytes_data(zx_value v, size_t *out_len) {
+  v = py_contiguous_bytes(v);
   if (py_is_bytes(v) || zxv_is_array(v)) {
     size_t len = (size_t)zxv_length(v);
     uint8_t *buf = (uint8_t *)malloc(len ? len : 1);

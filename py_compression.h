@@ -21,6 +21,7 @@ static Value transform(Value mode, Value args) {
   int gzip = zx_number(mode) >= 2;
   int unpack = (int)zx_number(mode) & 1;
   ZcFormat format = gzip ? ZC_GZIP : ZC_ZLIB;
+  data = py_contiguous_bytes(data);
   if (!py_is_bytes(data)) {
     py_throw("TypeError", "a bytes-like object is required");
   }

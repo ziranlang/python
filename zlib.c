@@ -2,6 +2,7 @@
 
 static Value checksum(Value crc, Value args) {
   Value bytes = zx_get(args, 0);
+  bytes = py_contiguous_bytes(bytes);
   if (!py_is_bytes(bytes)) {
     py_throw("TypeError", "a bytes-like object is required");
   }

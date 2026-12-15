@@ -18,6 +18,7 @@ static Value convert_hex(Value decode, Value args) {
   Value data = zx_get(args, 0);
   size_t length;
   int unpack = zxv_truth(decode);
+  data = py_contiguous_bytes(data);
   if (!py_is_bytes(data) && !(unpack && zxv_is_string(data))) {
     py_throw("TypeError", "expected binary data");
   }
