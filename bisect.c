@@ -19,6 +19,9 @@ static size_t bisect_pos(zx_value a, zx_value x, size_t lo, size_t hi, zx_value 
                          int right) {
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
+    if (mid >= (size_t)zxv_length(a)) {
+      py_throw("IndexError", "list index out of range");
+    }
     zx_value mv = zxv_get(a, zxv_number((double)mid));
     if (!py_absent(key_fn)) {
       mv = zxv_call1(key_fn, mv);
@@ -46,11 +49,10 @@ static zx_value bisect_impl(zx_value args, int right, int insort) {
     py_throw("ValueError", "lo must be non-negative");
   }
   size_t lo = (size_t)lo_i;
-  size_t hi = py_absent(hi_val) ? len : (size_t)zxv_as_number(hi_val);
-  if (hi > len) {
-    hi = len;
-  }
-  zx_value xk = py_absent(key_fn) ? x : zxv_call1(key_fn, x);
+  long long end = py_absent(hi_val) ? -1 : (long long)zxv_as_number(hi_val);
+  size_t hi = end == -1 ? len : end < 0 ? 0 : (size_t)end;
+  /* Search keys are already projected. An inserted object needs projection. */
+  zx_value xk = !insort || py_absent(key_fn) ? x : zxv_call1(key_fn, x);
   size_t pos = bisect_pos(a, xk, lo, hi, key_fn, right);
   if (insort) {
     zxv_method3(a, "splice", zxv_number((double)pos), zxv_number(0), x);

@@ -1,4 +1,5 @@
 #include "py_common.h"
+#include <zx.h>
 
 static zx_value arr_slice_copy(zx_value arr) {
   size_t len = (size_t)zxv_length(arr);
@@ -117,7 +118,8 @@ static zx_value deque_rotate(zx_value self, zx_value args) {
 
 static zx_value deque_clear(zx_value self, zx_value args) {
   (void)args;
-  zxv_set(self, zxv_string("_items"), zxv_array());
+  Value items = zx_get(self, "_items");
+  zx_method(items, "splice", 0, zx_length(items));
   return zxv_null();
 }
 
@@ -143,14 +145,21 @@ static zx_value deque_index(zx_value self, zx_value args) {
   zx_value items = zxv_get(self, zxv_string("_items"));
   zx_value target = zxv_get(args, zxv_number(0));
   size_t len = (size_t)zxv_length(items);
-  size_t start =
-      zxv_length(args) > 1 ? (size_t)zxv_as_number(zxv_get(args, zxv_number(1))) : 0;
-  size_t stop =
-      zxv_length(args) > 2 ? (size_t)zxv_as_number(zxv_get(args, zxv_number(2))) : len;
-  if (stop > len) {
-    stop = len;
+  int start = zx_length(args) > 1 ? (int)zx_number(zx_get(args, 1)) : 0;
+  int stop = zx_length(args) > 2 ? (int)zx_number(zx_get(args, 2)) : (int)len;
+  if (start < 0) {
+    start += (int)len;
   }
-  for (size_t i = start; i < stop; i++) {
+  if (start < 0) {
+    start = 0;
+  }
+  if (stop < 0) {
+    stop += (int)len;
+  }
+  if (stop > (int)len) {
+    stop = (int)len;
+  }
+  for (int i = start; i < stop; i++) {
     if (zxv_equal(zxv_get(items, zxv_number((double)i)), target)) {
       return zxv_number((double)i);
     }
@@ -310,6 +319,9 @@ static zx_value deque_ctor(zx_value ctx, zx_value args) {
   zx_value init = py_arg(args, n, 0, kw, "iterable", zxv_undefined());
   zx_value ml_val = py_arg(args, n, 1, kw, "maxlen", zxv_null());
   int maxlen = py_absent(ml_val) ? -1 : (int)zxv_as_number(ml_val);
+  if (!py_absent(ml_val) && maxlen < 0) {
+    py_throw("ValueError", "maxlen must be non-negative");
+  }
   zx_value d = make_deque(zxv_array(), maxlen);
   if (!zxv_equal(init, zxv_undefined())) {
     deque_extend(d, zxv_list(init));
@@ -317,7 +329,8 @@ static zx_value deque_ctor(zx_value ctx, zx_value args) {
   return d;
 }
 
-/* ---- Ordered / Keyed dict helper (for Counter, OrderedDict, defaultdict) ---- */
+/* ---- Ordered / Keyed dict helper (for Counter, OrderedDict, defaultdict) ----
+ */
 
 static int find_key_index(zx_value keys, zx_value key) {
   size_t len = (size_t)zxv_length(keys);
@@ -436,60 +449,147 @@ static zx_value counter_getitem(zx_value self, zx_value args) {
   return zxv_get(zxv_get(self, zxv_string("_vals")), zxv_number((double)idx));
 }
 
-static zx_value counter_update(zx_value self, zx_value args) {
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
-  if (n > 0) {
-    zx_value src = zxv_get(args, zxv_number(0));
-    if (py_is_map(src) ||
-        (!py_absent(src) && !zxv_is_array(src) && !zxv_is_string(src) &&
-         !py_absent(zxv_get(src, zxv_string("items"))))) {
-      zx_value items = py_is_map(src) ? py_map_entries(src) : zxv_method0(src, "items");
-      size_t len = (size_t)zxv_length(items);
-      for (size_t i = 0; i < len; i++) {
-        zx_value pair = zxv_get(items, zxv_number((double)i));
-        zx_value k = zxv_get(pair, zxv_number(0));
-        double cur = zxv_as_number(counter_getitem(self, zxv_list(k)));
-        double add = zxv_as_number(zxv_get(pair, zxv_number(1)));
-        store_set(self, k, zxv_number(cur + add));
-      }
-    } else if (!py_absent(src) && !zxv_is_array(src) && !zxv_is_string(src) &&
-               zxv_equal(zxv_typeof(src), zxv_string("object")) &&
-               zxv_equal(zxv_typeof(zxv_get(src, zxv_string("length"))),
-                         zxv_string("undefined")) &&
-               zxv_equal(zxv_typeof(zxv_get(src, zxv_string("next"))),
-                         zxv_string("undefined")) &&
-               zxv_equal(zxv_typeof(zxv_get(src, zxv_string("__iter__"))),
-                         zxv_string("undefined"))) {
-      zx_value entries = py_map_entries(src);
-      size_t len = (size_t)zxv_length(entries);
-      for (size_t i = 0; i < len; i++) {
-        zx_value pair = zxv_get(entries, zxv_number((double)i));
-        zx_value k = zxv_get(pair, zxv_number(0));
-        double cur = zxv_as_number(counter_getitem(self, zxv_list(k)));
-        double add = zxv_as_number(zxv_get(pair, zxv_number(1)));
-        store_set(self, k, zxv_number(cur + add));
-      }
-    } else {
-      zx_value arr = py_to_array(src);
-      size_t len = (size_t)zxv_length(arr);
-      for (size_t i = 0; i < len; i++) {
-        zx_value k = zxv_get(arr, zxv_number((double)i));
-        double cur = zxv_as_number(counter_getitem(self, zxv_list(k)));
-        store_set(self, k, zxv_number(cur + 1));
-      }
+/* All three mappings keep parallel ordered key and value arrays. Shallow
+ * copies and snapshot iteration retain the original elements. */
+static Value dd_ctor(Value ctx, Value args);
+static Value od_ctor(Value ctx, Value args);
+static Value make_counter(void);
+static Value od_popitem(Value self, Value args);
+
+static Value map_pairs(Value source) {
+  if (zxv_is_array(source) || zxv_is_string(source)) {
+    return py_to_array(source);
+  }
+  if (!py_absent(source) && zx_equal(zxv_typeof(zx_get(source, "items")), "function")) {
+    return py_to_array(zx_method(source, "items"));
+  }
+  if (!py_absent(source) &&
+      (!py_absent(zx_get(source, "next")) || !py_absent(zx_get(source, "__iter__"))) &&
+      !py_is_map(source)) {
+    return py_to_array(source);
+  }
+  return py_map_entries(source);
+}
+
+static void apply_items(Value self, Value src, int sign) {
+  int counts =
+      sign &&
+      (zxv_is_array(src) || zxv_is_string(src) ||
+       (!py_is_map(src) && py_absent(zx_get(src, "items")) &&
+        (!py_absent(zx_get(src, "next")) || !py_absent(zx_get(src, "__iter__")))));
+  Value entries = counts ? py_to_array(src) : map_pairs(src);
+  for (int i = 0; i < zx_length(entries); ++i) {
+    Value pair = zx_get(entries, i);
+    if (!counts && zx_length(pair) != 2) {
+      py_throw("ValueError", "expected a key/value pair");
     }
+    Value key = counts ? pair : zx_get(pair, 0), val = counts ? zx(1) : zx_get(pair, 1);
+    if (sign) {
+      val = zx(zx_number(counter_getitem(self, zx_list(key))) + sign * zx_number(val));
+    }
+    store_set(self, key, val);
+  }
+}
+
+static Value map_change(Value self, Value args, int sign) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 1) {
+    py_throw("TypeError", "expected at most one mapping");
+  }
+  if (n && !py_absent(zx_get(args, 0))) {
+    apply_items(self, zx_get(args, 0), sign);
   }
   if (!py_absent(kw)) {
-    zx_value keys = zxv_keys(kw);
-    size_t len = (size_t)zxv_length(keys);
-    for (size_t i = 0; i < len; i++) {
-      zx_value k = zxv_get(keys, zxv_number((double)i));
-      double cur = zxv_as_number(counter_getitem(self, zxv_list(k)));
-      store_set(self, k, zxv_number(cur + zxv_as_number(zxv_get(kw, k))));
-    }
+    apply_items(self, kw, sign);
   }
-  return zxv_null();
+  return zx_null();
+}
+
+static Value map_update(Value self, Value args) {
+  return map_change(self, args, zx_equal(zx_get(self, "_type"), "Counter"));
+}
+
+static Value counter_subtract(Value self, Value args) {
+  return map_change(self, args, -1);
+}
+
+static Value map_pop(Value self, Value args) {
+  Value key = zx_get(args, 0), keys = zx_get(self, "_keys"),
+        values = zx_get(self, "_vals");
+  int i = find_key_index(keys, key);
+  if (i < 0) {
+    if (zx_length(args) > 1) {
+      return zx_get(args, 1);
+    }
+    py_throw_val("KeyError", key);
+  }
+  Value result = zx_get(values, i);
+  zx_method(keys, "splice", i, 1);
+  zx_method(values, "splice", i, 1);
+  return result;
+}
+
+static Value map_default(Value self, Value args) {
+  Value key = zx_get(args, 0);
+  if (zx_truth(store_contains(self, args))) {
+    return store_get(self, args);
+  }
+  Value val = zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
+  store_set(self, key, val);
+  return val;
+}
+
+static Value new_mapping(Value type, Value factory) {
+  if (zx_equal(type, "Counter")) {
+    return make_counter();
+  }
+  if (zx_equal(type, "defaultdict")) {
+    return dd_ctor(zx_null(), zx_list(factory));
+  }
+  return od_ctor(zx_null(), zx_array());
+}
+
+static Value map_copy(Value self, Value args) {
+  (void)args;
+  Value out = new_mapping(zx_get(self, "_type"), zx_get(self, "default_factory"));
+  zx_set(out, "_keys", store_keys(self, zx_array()));
+  zx_set(out, "_vals", store_values(self, zx_array()));
+  return out;
+}
+
+static Value map_fromkeys(Value type, Value args) {
+  if (zx_equal(type, "Counter")) {
+    py_throw("NotImplementedError",
+             "Counter.fromkeys() is undefined. Use Counter(iterable) instead.");
+  }
+  Value out = new_mapping(type, zx_null()), keys = py_to_array(zx_get(args, 0)),
+        val = zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
+  for (int i = 0; i < zx_length(keys); i++) {
+    store_set(out, zx_get(keys, i), val);
+  }
+  return out;
+}
+
+static Value mapping(const char *kind) {
+  Value type = zx(kind),
+        obj = zx_props("_keys", zx_array(), "_vals", zx_array(), "_type", type);
+  zx_set(obj, "keys", zxv_bind(store_keys, obj));
+  zx_set(obj, "values", zxv_bind(store_values, obj));
+  zx_set(obj, "items", zxv_bind(store_items, obj));
+  zx_set(obj, "get", zxv_bind(store_get, obj));
+  zx_set(obj, "clear", zxv_bind(store_clear, obj));
+  zx_set(obj, "update", zxv_bind(map_update, obj));
+  zx_set(obj, "copy", zxv_bind(map_copy, obj));
+  zx_set(obj, "pop", zxv_bind(map_pop, obj));
+  zx_set(obj, "popitem", zxv_bind(od_popitem, obj));
+  zx_set(obj, "setdefault", zxv_bind(map_default, obj));
+  zx_set(obj, "fromkeys", zxv_bind(map_fromkeys, type));
+  zx_set(obj, "__len__", zxv_bind(store_len, obj));
+  zx_set(obj, "__iter__", zxv_bind(store_iter, obj));
+  zx_set(obj, "__contains__", zxv_bind(store_contains, obj));
+  zx_set(obj, "__setitem__", zxv_bind(store_setitem, obj));
+  return obj;
 }
 
 static zx_value counter_most_common(zx_value self, zx_value args) {
@@ -560,30 +660,21 @@ static zx_value counter_str(zx_value self, zx_value args) {
 }
 
 static zx_value make_counter(void) {
-  zx_value obj = zxv_record("_keys", zxv_array(), "_vals", zxv_array());
-  zxv_set(obj, zxv_string("keys"), zxv_bind(store_keys, obj));
-  zxv_set(obj, zxv_string("values"), zxv_bind(store_values, obj));
-  zxv_set(obj, zxv_string("items"), zxv_bind(store_items, obj));
-  zxv_set(obj, zxv_string("get"), zxv_bind(store_get, obj));
-  zxv_set(obj, zxv_string("clear"), zxv_bind(store_clear, obj));
-  zxv_set(obj, zxv_string("update"), zxv_bind(counter_update, obj));
-  zxv_set(obj, zxv_string("most_common"), zxv_bind(counter_most_common, obj));
-  zxv_set(obj, zxv_string("total"), zxv_bind(counter_total, obj));
-  zxv_set(obj, zxv_string("elements"), zxv_bind(counter_elements, obj));
-  zxv_set(obj, zxv_string("__len__"), zxv_bind(store_len, obj));
-  zxv_set(obj, zxv_string("__iter__"), zxv_bind(store_iter, obj));
-  zxv_set(obj, zxv_string("__contains__"), zxv_bind(store_contains, obj));
-  zxv_set(obj, zxv_string("__getitem__"), zxv_bind(counter_getitem, obj));
-  zxv_set(obj, zxv_string("__setitem__"), zxv_bind(store_setitem, obj));
-  zxv_set(obj, zxv_string("__str__"), zxv_bind(counter_str, obj));
-  zxv_set(obj, zxv_string("__repr__"), zxv_bind(counter_str, obj));
+  Value obj = mapping("Counter");
+  zx_set(obj, "subtract", zxv_bind(counter_subtract, obj));
+  zx_set(obj, "most_common", zxv_bind(counter_most_common, obj));
+  zx_set(obj, "total", zxv_bind(counter_total, obj));
+  zx_set(obj, "elements", zxv_bind(counter_elements, obj));
+  zx_set(obj, "__getitem__", zxv_bind(counter_getitem, obj));
+  zx_set(obj, "__str__", zxv_bind(counter_str, obj));
+  zx_set(obj, "__repr__", zx_get(obj, "__str__"));
   return obj;
 }
 
 static zx_value counter_ctor(zx_value ctx, zx_value args) {
   (void)ctx;
   zx_value c = make_counter();
-  counter_update(c, args);
+  map_update(c, args);
   return c;
 }
 
@@ -611,21 +702,18 @@ static zx_value dd_str(zx_value self, zx_value args) {
 
 static zx_value dd_ctor(zx_value ctx, zx_value args) {
   (void)ctx;
-  zx_value factory = zxv_length(args) > 0 ? zxv_get(args, zxv_number(0)) : zxv_null();
-  zx_value obj = zxv_record("_keys", zxv_array(), "_vals", zxv_array(),
-                            "default_factory", factory);
-  zxv_set(obj, zxv_string("keys"), zxv_bind(store_keys, obj));
-  zxv_set(obj, zxv_string("values"), zxv_bind(store_values, obj));
-  zxv_set(obj, zxv_string("items"), zxv_bind(store_items, obj));
-  zxv_set(obj, zxv_string("get"), zxv_bind(store_get, obj));
-  zxv_set(obj, zxv_string("clear"), zxv_bind(store_clear, obj));
-  zxv_set(obj, zxv_string("__len__"), zxv_bind(store_len, obj));
-  zxv_set(obj, zxv_string("__iter__"), zxv_bind(store_iter, obj));
-  zxv_set(obj, zxv_string("__contains__"), zxv_bind(store_contains, obj));
-  zxv_set(obj, zxv_string("__getitem__"), zxv_bind(dd_getitem, obj));
-  zxv_set(obj, zxv_string("__setitem__"), zxv_bind(store_setitem, obj));
-  zxv_set(obj, zxv_string("__str__"), zxv_bind(dd_str, obj));
-  zxv_set(obj, zxv_string("__repr__"), zxv_bind(dd_str, obj));
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value factory = n ? zx_get(args, 0) : zx_null();
+  if (!py_absent(factory) && !zx_equal(zxv_typeof(factory), "function")) {
+    py_throw("TypeError", "first argument must be callable or None");
+  }
+  Value obj = mapping("defaultdict");
+  zx_set(obj, "default_factory", factory);
+  zx_set(obj, "__getitem__", zxv_bind(dd_getitem, obj));
+  zx_set(obj, "__str__", zxv_bind(dd_str, obj));
+  zx_set(obj, "__repr__", zx_get(obj, "__str__"));
+  map_update(obj, zx_method(args, "slice", n ? 1 : 0));
   return obj;
 }
 
@@ -689,39 +777,12 @@ static zx_value od_str(zx_value self, zx_value args) {
 
 static zx_value od_ctor(zx_value ctx, zx_value args) {
   (void)ctx;
-  zx_value obj = zxv_record("_keys", zxv_array(), "_vals", zxv_array());
-  zxv_set(obj, zxv_string("keys"), zxv_bind(store_keys, obj));
-  zxv_set(obj, zxv_string("values"), zxv_bind(store_values, obj));
-  zxv_set(obj, zxv_string("items"), zxv_bind(store_items, obj));
-  zxv_set(obj, zxv_string("get"), zxv_bind(store_get, obj));
-  zxv_set(obj, zxv_string("clear"), zxv_bind(store_clear, obj));
-  zxv_set(obj, zxv_string("move_to_end"), zxv_bind(od_move_to_end, obj));
-  zxv_set(obj, zxv_string("popitem"), zxv_bind(od_popitem, obj));
-  zxv_set(obj, zxv_string("__len__"), zxv_bind(store_len, obj));
-  zxv_set(obj, zxv_string("__iter__"), zxv_bind(store_iter, obj));
-  zxv_set(obj, zxv_string("__contains__"), zxv_bind(store_contains, obj));
-  zxv_set(obj, zxv_string("__getitem__"), zxv_bind(od_getitem, obj));
-  zxv_set(obj, zxv_string("__setitem__"), zxv_bind(store_setitem, obj));
-  zxv_set(obj, zxv_string("__str__"), zxv_bind(od_str, obj));
-  zxv_set(obj, zxv_string("__repr__"), zxv_bind(od_str, obj));
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
-  if (n > 0) {
-    zx_value pairs = py_to_array(zxv_get(args, zxv_number(0)));
-    size_t plen = (size_t)zxv_length(pairs);
-    for (size_t i = 0; i < plen; i++) {
-      zx_value p = zxv_get(pairs, zxv_number((double)i));
-      store_set(obj, zxv_get(p, zxv_number(0)), zxv_get(p, zxv_number(1)));
-    }
-  }
-  if (!py_absent(kw)) {
-    zx_value keys = zxv_keys(kw);
-    size_t klen = (size_t)zxv_length(keys);
-    for (size_t i = 0; i < klen; i++) {
-      zx_value k = zxv_get(keys, zxv_number((double)i));
-      store_set(obj, k, zxv_get(kw, k));
-    }
-  }
+  Value obj = mapping("OrderedDict");
+  zx_set(obj, "move_to_end", zxv_bind(od_move_to_end, obj));
+  zx_set(obj, "__getitem__", zxv_bind(od_getitem, obj));
+  zx_set(obj, "__str__", zxv_bind(od_str, obj));
+  zx_set(obj, "__repr__", zx_get(obj, "__str__"));
+  map_update(obj, args);
   return obj;
 }
 
@@ -838,15 +899,175 @@ static zx_value namedtuple_ctor(zx_value ctx, zx_value args) {
   return zxv_bind(nt_instantiate, meta);
 }
 
+static Value user_dict(Value ctx, Value args) {
+  Value data = od_ctor(ctx, args), self = zx_props("data", data);
+  Value names = zxv_keys(data);
+  for (int i = 0; i < zx_length(names); i++) {
+    Value name = zx_get(names, i), member = zx_get(data, name);
+    if (zx_equal(zxv_typeof(member), "function")) {
+      zx_set(self, name, member);
+    }
+  }
+  return self;
+}
+
+static Value user_pop(Value self, Value args) {
+  Value data = zx_get(self, "data");
+  int idx = norm_index((size_t)zx_length(data),
+                       zx_length(args) ? zx_number(zx_get(args, 0)) : -1);
+  return zx_get(zx_method(data, "splice", idx, 1), 0);
+}
+
+static Value user_list(Value ctx, Value args) {
+  (void)ctx;
+  Value data = zx_length(args) ? py_to_array(zx_get(args, 0)) : zx_array();
+  Value self = zx_props("data", data, "_items", data, "_maxlen", -1);
+  zx_set(self, "__len__", zxv_bind(deque_len, self));
+  zx_set(self, "__iter__", zxv_bind(deque_iter, self));
+  zx_set(self, "__getitem__", zxv_bind(deque_getitem, self));
+  zx_set(self, "__setitem__", zxv_bind(deque_setitem, self));
+  zx_set(self, "__contains__", zxv_bind(deque_contains, self));
+  zx_set(self, "append", zxv_bind(deque_append, self));
+  zx_set(self, "insert", zxv_bind(deque_insert, self));
+  zx_set(self, "reverse", zxv_bind(deque_reverse, self));
+  zx_set(self, "extend", zxv_bind(deque_extend, self));
+  zx_set(self, "index", zxv_bind(deque_index, self));
+  zx_set(self, "remove", zxv_bind(deque_remove, self));
+  zx_set(self, "count", zxv_bind(deque_count, self));
+  zx_set(self, "pop", zxv_bind(user_pop, self));
+  zx_set(self, "clear", zxv_bind(deque_clear, self));
+  return self;
+}
+
+static Value user_string(Value ctx, Value args);
+
+static Value user_string_op(Value ctx, Value args) {
+  Value obj = zx_get(ctx, 0), op = zx_get(ctx, 1), text = zx_get(obj, "data");
+  if (zx_equal(op, "__str__")) {
+    return text;
+  }
+  Value result;
+  if (zx_equal(op, "__getitem__")) {
+    result = deque_getitem(obj, args);
+  } else if (zx_equal(op, "upper")) {
+    result = zx_method(text, "toUpperCase");
+  } else if (zx_equal(op, "lower")) {
+    result = zx_method(text, "toLowerCase");
+  } else if (zx_equal(op, "strip")) {
+    result = zx_method(text, "trim");
+  } else {
+    result = zx_join(text, zx_get(args, 0));
+  }
+  return user_string(zx_null(), zx_list(result));
+}
+
+static Value user_string(Value ctx, Value args) {
+  (void)ctx;
+  Value arg = zx_get(args, 0);
+  Value text = !py_absent(arg) && zxv_is_string(zx_get(arg, "data"))
+                   ? zx_get(arg, "data")
+                   : zxv_to_string(arg);
+  Value self = zx_props("data", text, "_items", py_to_array(text));
+  zx_set(self, "__len__", zxv_bind(deque_len, self));
+  zx_set(self, "__iter__", zxv_bind(deque_iter, self));
+  static const char *const ops[] = {"__str__", "__getitem__", "__add__",
+                                    "upper",   "lower",       "strip"};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+    zx_set(self, ops[i], zxv_bind(user_string_op, zx_list(self, ops[i])));
+  }
+  return self;
+}
+
+/* Look up keys in live mappings from left to right. Enumeration retains the
+ * order in which keys would first appear when updating from right to left. */
+static Value chain_ctor(Value ctx, Value args);
+
+static Value chain_op(Value ctx, Value args) {
+  Value self = zx_get(ctx, 0), op = zx_get(ctx, 1), maps = zx_get(self, "maps"),
+        first = zx_get(maps, 0), key = zx_get(args, 0);
+  if (zx_equal(op, "new_child")) {
+    return chain_ctor(zx_null(), zx_method(zx_list(zx_length(args) ? key : zx_object()),
+                                           "concat", maps));
+  }
+  if (zx_equal(op, "__setitem__")) {
+    Value value = zx_get(args, 1);
+    if (py_is_map(first)) {
+      zx_method(first, "set", key, value);
+    } else if (!py_absent(zx_get(first, "__setitem__"))) {
+      zx_method(first, "__setitem__", key, value);
+    } else {
+      zx_set(first, key, value);
+    }
+    return zx_null();
+  }
+  if (zx_equal(op, "get") || zx_equal(op, "__getitem__") ||
+      zx_equal(op, "__contains__")) {
+    for (int i = 0; i < zx_length(maps); i++) {
+      Value map = zx_get(maps, i);
+      int found = py_is_map(map) ? zx_truth(zx_method(map, "has", key))
+                  : !py_absent(zx_get(map, "__contains__"))
+                      ? zx_truth(zx_method(map, "__contains__", key))
+                      : !zx_equal(zx_get(map, key), zx_undefined());
+      if (found) {
+        if (zx_equal(op, "__contains__")) {
+          return zx_bool(1);
+        }
+        if (py_is_map(map)) {
+          return zx_method(map, "get", key);
+        }
+        if (!py_absent(zx_get(map, "__getitem__"))) {
+          return zx_method(map, "__getitem__", key);
+        }
+        return zx_get(map, key);
+      }
+    }
+    if (zx_equal(op, "__contains__")) {
+      return zx_bool(0);
+    }
+    if (zx_equal(op, "get")) {
+      return zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
+    }
+    py_throw_val("KeyError", key);
+  }
+  Value combined = od_ctor(zx_null(), zx_array());
+  for (int i = (int)zx_length(maps) - 1; i >= 0; i--) {
+    apply_items(combined, zx_get(maps, i), 0);
+  }
+  return zx_call(zx_get(combined, op));
+}
+
+static Value chain_ctor(Value ctx, Value args) {
+  (void)ctx;
+  Value maps = zx_length(args) ? py_to_array(args) : zx_list(zx_object());
+  Value self = zx_props("maps", maps);
+  static const char *const ops[] = {
+      "__getitem__", "__setitem__", "__contains__", "get",      "keys",
+      "items",       "values",      "__len__",      "__iter__", "new_child"};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+    zx_set(self, ops[i], zxv_bind(chain_op, zx_list(self, ops[i])));
+  }
+  return self;
+}
+
+static Value mapping_class(Value ctor, const char *kind) {
+  zx_set(ctor, "fromkeys", zxv_bind(map_fromkeys, zx(kind)));
+  return ctor;
+}
+
 static void zx_module_init(void) {
+  zxv_export("ChainMap", zxv_bind(chain_ctor, zx_null()), "(...maps: any[]) => any");
+  zxv_export("UserDict", zxv_bind(user_dict, zx_null()), "(initial?: any) => any");
+  zxv_export("UserList", zxv_bind(user_list, zx_null()), "(items?: any) => any");
+  zxv_export("UserString", zxv_bind(user_string, zx_null()), "(text: any) => any");
   zxv_export("deque", zxv_bind(deque_ctor, zxv_undefined()),
              "(iterable?: any, maxlen?: number | null) => any");
-  zxv_export("Counter", zxv_bind(counter_ctor, zxv_undefined()),
-             "(iterable?: any) => any");
-  zxv_export("defaultdict", zxv_bind(dd_ctor, zxv_undefined()),
-             "(default_factory?: any) => any");
-  zxv_export("OrderedDict", zxv_bind(od_ctor, zxv_undefined()),
-             "(...args: any[]) => any");
+  zxv_export("Counter", mapping_class(zxv_bind(counter_ctor, zx_null()), "Counter"),
+             "{ (iterable?: any): any; fromkeys(keys: any, value?: any): never }");
+  zxv_export("defaultdict", mapping_class(zxv_bind(dd_ctor, zx_null()), "defaultdict"),
+             "{ (default_factory?: any, items?: any): any; fromkeys(keys: any, "
+             "value?: any): any }");
+  zxv_export("OrderedDict", mapping_class(zxv_bind(od_ctor, zx_null()), "OrderedDict"),
+             "{ (...args: any[]): any; fromkeys(keys: any, value?: any): any }");
   zxv_export("namedtuple", zxv_bind(namedtuple_ctor, zxv_undefined()),
              "(typename: string, field_names: any) => any");
 }
