@@ -4,6 +4,7 @@
   "license": "BSD-3-Clause",
   "description": "Portable C99 implementations of Python standard and scientific library APIs for Python, TypeScript, JavaScript, Lua, Java and C.",
   "dependencies": {
+    "ziran/crypto": "ae7a4cf17ef8646d3d190fed5d35d2b274052249",
     "ziran/text": "39a89d78d802eabf7fddbef52f7a729bb15da43f",
     "ziran/bytes": "7d11031676f28a22395102a3e73fc5aca0515d03",
     "ziran/csv": "90618737d764736261b638cbe47cc93f54635b17",
@@ -62,7 +63,7 @@
     "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }
   },
   "hosts": {
-    "include": ["argparse_format.h", "argparse_options.h", "path_protocol.h", "py_calendar.h", "py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
+    "include": ["argparse_format.h", "argparse_options.h", "numpy_index.h", "numpy_join.h", "numpy_linalg.h", "numpy_linalg_dense.h", "numpy_linalg_eigen.h", "numpy_linalg_einsum.h", "numpy_linalg_svd.h", "numpy_linalg_tensor.h", "numpy_methods.h", "numpy_numeric.h", "numpy_order.h", "numpy_reduce.h", "numpy_shape.h", "numpy_signal.h", "numpy_types.h", "numpy_ufunc.h", "path_protocol.h", "py_calendar.h", "py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
   },
   "assets": ["LICENSE"]
 }
