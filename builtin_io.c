@@ -44,7 +44,7 @@ typedef struct PyFile {
 } PyFile;
 
 static PyFile *files;
-static double serial;
+static double serial = 2;
 
 static PyFile **lookup_file(Value self) {
   double id = zx_number(zx_get(self, "$handle"));
@@ -253,13 +253,179 @@ static Value write_file(Value self, Value args) {
   return zx(written);
 }
 
+/* Keep metadata and stream operations in this translation unit. The portable
+ * namespace has one device, one user (uid/gid 0), and one directory root. */
+static Value file_stat(__c_file *entry) {
+  __c_file *f = __c_inode(entry);
+  if (!f) {
+    return zx_null();
+  }
+  return zx_props("st_mode", f->mode, "st_dev", 1, "st_ino", f->ino, "st_nlink",
+                  f->aliases + (f->name != NULL), "st_uid", 0, "st_gid", 0, "st_size",
+                  f->length, "st_atime", f->accessed, "st_mtime", f->modified,
+                  "st_ctime", f->changed);
+}
+
+static Value filename(Value path) {
+  if (!zxv_is_string(path)) {
+    path = zx_get(path, "_raw");
+  }
+  if (!zxv_is_string(path)) {
+    py_throw("TypeError", "expected a path");
+  }
+  return path;
+}
+
+static char *path_name(Value arg) {
+  size_t length;
+  char *s = py_cstr(filename(arg), &length);
+  if (strlen(s) != length) {
+    free(s);
+    py_throw("ValueError", "embedded null character");
+  }
+  return s;
+}
+
+static Value file_number(Value self, Value args) {
+  check_arity(args, 0, 0);
+  return zx(require_file(self)->id);
+}
+
+static Value filesystem(Value ignored, Value args) {
+  (void)ignored;
+  Value op = zx_get(args, 0), arg = zx_get(args, 1), other = zx_get(args, 2);
+  if (zx_equal(op, "cwd")) {
+    return py_str_n(__c_cwd, strlen(__c_cwd));
+  }
+  if (zx_equal(op, "env") || zx_equal(op, "home")) {
+    int home = zx_equal(op, "home");
+    char *key = home ? py_strdup("HOME") : path_name(arg);
+    char *v = getenv(key);
+    if (!v && home) {
+      v = "/";
+    }
+    free(key);
+    return v ? py_str_n(v, strlen(v)) : zx_null();
+  }
+  if (zx_equal(op, "fstat")) {
+    for (PyFile *p = files; p; p = p->next) {
+      if (zx_equal(arg, p->id)) {
+        return file_stat(p->file->file);
+      }
+    }
+    py_throw("OSError", "bad file descriptor");
+  }
+  char *path = path_name(arg);
+  int real = zx_equal(op, "realpath"),
+      allow = real && (!zx_truth(other) || zx_equal(other, "ALLOW_MISSING"));
+  int follow =
+      !(zx_equal(op, "lstat") || zx_equal(op, "readlink") || zx_equal(op, "unlink") ||
+        zx_equal(op, "rmdir") || zx_equal(op, "lchmod") || zx_equal(op, "mkdir") ||
+        zx_equal(op, "rename") || zx_equal(op, "symlink") || zx_equal(op, "hardlink"));
+  char name[FILENAME_MAX];
+  int status = __c_resolve_ex(path, name, follow, allow, 0);
+  free(path);
+  __c_file *entry = status ? NULL : __c_at(name), *f = __c_inode(entry);
+  if (zx_equal(op, "stat") || zx_equal(op, "lstat")) {
+    return file_stat(f);
+  }
+  if (status == -2) {
+    py_throw("OSError", "too many levels of symbolic links");
+  }
+  if (status) {
+    py_throw("FileNotFoundError", "parent directory not found");
+  }
+  if (real) {
+    if (!allow && !f) {
+      py_throw("FileNotFoundError", "file does not exist");
+    }
+    return py_str_n(name, strlen(name));
+  }
+  if (zx_equal(op, "symlink") || zx_equal(op, "hardlink") || zx_equal(op, "rename")) {
+    int move = zx_equal(op, "rename");
+    if (!move && entry) {
+      py_throw("FileExistsError", "file already exists");
+    }
+    if (move && !entry) {
+      py_throw("FileNotFoundError", "source not found");
+    }
+    char *dest = path_name(other);
+    int error =
+        move ? rename(name, dest) : __c_link(dest, name, zx_equal(op, "symlink"));
+    free(dest);
+    if (error) {
+      py_throw("OSError", "could not create link or rename path");
+    }
+    return zx_null();
+  }
+  if (zx_equal(op, "mkdir") || zx_equal(op, "touch")) {
+    int dir = zx_equal(op, "mkdir");
+    if (f && (!zx_truth(zx_get(args, 3)) || (dir && !f->directory))) {
+      py_throw("FileExistsError", "file already exists");
+    }
+    if (!f) {
+      f = __c_create(name, dir);
+      if (!f) {
+        py_throw("OSError", "cannot create file");
+      }
+      f->mode = (dir ? 0040000 : 0100000) | ((unsigned)zx_number(other) & 0755);
+    } else if (!dir) {
+      f->accessed = f->modified = f->changed = __c_file_time();
+    }
+    return zx_null();
+  }
+  if (!f) {
+    py_throw("FileNotFoundError", "file does not exist");
+  }
+  if (zx_equal(op, "readlink")) {
+    if (!entry->symlink) {
+      py_throw("OSError", "not a symbolic link");
+    }
+    return py_str_n(entry->symlink, strlen(entry->symlink));
+  }
+  if (zx_equal(op, "chmod") || zx_equal(op, "lchmod")) {
+    if (entry->symlink) {
+      py_throw("NotImplementedError", "cannot change symlink permissions");
+    }
+    f->mode = (f->mode & 0170000) | ((unsigned)zx_number(other) & 07777);
+    f->changed = __c_file_time();
+    return zx_null();
+  }
+  if (zx_equal(op, "unlink") || zx_equal(op, "rmdir")) {
+    if (zx_equal(op, "rmdir") && !f->directory) {
+      py_throw("NotADirectoryError", "not a directory");
+    }
+    if (zx_equal(op, "unlink") && f->directory) {
+      py_throw("IsADirectoryError", "is a directory");
+    }
+    if (remove(name)) {
+      py_throw("OSError", "cannot remove directory entry");
+    }
+    return zx_null();
+  }
+  if (zx_equal(op, "listdir")) {
+    if (!f->directory) {
+      py_throw("NotADirectoryError", "not a directory");
+    }
+    Value names = zx_array();
+    for (__c_file *p = __c_files; p; p = p->next) {
+      const char *leaf = __c_child(p->name, name);
+      if (leaf) {
+        zx_method(names, "push", py_str_n(leaf, strlen(leaf)));
+      }
+    }
+    return names;
+  }
+  py_throw("ValueError", "unknown filesystem operation");
+}
+
 static Value open_file(Value unused, Value args) {
   (void)unused;
   Value kw;
   size_t count = py_split_args(args, &kw);
   static const char *const names[] = {"file", "mode", "buffering", "encoding"};
   py_validate_keywords(kw, count, names, 4);
-  Value path = py_require_arg(args, count, 0, kw, "file");
+  Value path = filename(py_require_arg(args, count, 0, kw, "file"));
   Value mode = py_arg(args, count, 1, kw, "mode", zx("r"));
   Value encoding = py_arg(args, count, 3, kw, "encoding", zx_null());
   if (!zxv_is_string(path) || !zxv_is_string(mode)) {
@@ -344,6 +510,7 @@ static Value open_file(Value unused, Value args) {
   entry->writable = update || op != 'r';
   Value self =
       zx_props("$handle", entry->id, "name", path, "mode", mode, "closed", zx_bool(0));
+  zx_set(self, "fileno", zxv_bind(file_number, self));
   zx_set(self, "readable", zxv_bind(readable_file, self));
   zx_set(self, "writable", zxv_bind(writable_file, self));
   zx_set(self, "seekable", zxv_bind(seekable_file, self));
@@ -360,6 +527,8 @@ static Value open_file(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
+  zxv_export("_filesystem", zxv_bind(filesystem, zx_null()),
+             "(operation: string, ...args: any[]) => any");
   zxv_export("input", zxv_bind(input_line, zx_null()), "(prompt?: string) => string");
   zxv_export(
       "open", zxv_bind(open_file, zx_null()),
