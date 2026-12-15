@@ -8,6 +8,7 @@
     "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
   },
   "entries": {
+    "operator": { "source": "operator.c", "kind": "library" },
     "csv": { "source": "csv.c", "kind": "library" },
     "binascii": { "source": "binascii.c", "kind": "library" },
     "zlib": { "source": "zlib.c", "kind": "library" },
