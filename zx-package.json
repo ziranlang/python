@@ -12,6 +12,8 @@
   "entries": {
     "colorsys": { "source": "colorsys.c", "kind": "library" },
     "fnmatch": { "source": "fnmatch.c", "kind": "library" },
+    "formatter": { "source": "formatter.c", "kind": "library" },
+    "json_strings": { "source": "json_strings.c", "kind": "library" },
     "textwrap": { "source": "textwrap.c", "kind": "library" },
     "queue": { "source": "queue.c", "kind": "library" },
     "simple_queue": { "source": "simple_queue.c", "kind": "library" },

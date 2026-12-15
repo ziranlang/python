@@ -100,6 +100,7 @@ static void zx_module_init(void) {
   define_exception(types, "SystemError", "Exception");
   define_exception(types, "TypeError", "Exception");
   define_exception(types, "ValueError", "Exception");
+  define_exception(types, "JSONDecodeError", "ValueError");
   define_exception(types, "Warning", "Exception");
   define_exception(types, "BlockingIOError", "OSError");
   define_exception(types, "BytesWarning", "Warning");
