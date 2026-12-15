@@ -10,6 +10,7 @@
     "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
   },
   "entries": {
+    "shlex": { "source": "shlex.c", "kind": "library" },
     "colorsys": { "source": "colorsys.c", "kind": "library" },
     "fnmatch": { "source": "fnmatch.c", "kind": "library" },
     "formatter": { "source": "formatter.c", "kind": "library" },
