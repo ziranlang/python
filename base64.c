@@ -1,4 +1,5 @@
 #include "py_common.h"
+#include <zx.h>
 
 static zx_value b64_encode_impl(zx_value args, int urlsafe) {
   size_t len = 0;
@@ -181,7 +182,8 @@ static zx_value py_b32encode(zx_value ctx, zx_value args) {
   (void)ctx;
   size_t len = 0;
   uint8_t *in = py_bytes_data(zxv_get(args, zxv_number(0)), &len);
-  const char *alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const char *alpha = zx_truth(ctx) ? "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+                                    : "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   size_t out_len = ((len + 4) / 5) * 8;
   uint8_t *out = (uint8_t *)malloc(out_len ? out_len : 1);
   size_t pos = 0;
@@ -220,9 +222,10 @@ static zx_value py_b32decode(zx_value ctx, zx_value args) {
       bi++;
       pad++;
     } else {
-      int v = (c >= 'A' && c <= 'Z')   ? (c - 'A')
-              : (c >= '2' && c <= '7') ? (c - '2' + 26)
-                                       : -1;
+      const char *alpha = zx_truth(ctx) ? "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+                                        : "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const char *digit = c ? strchr(alpha, c) : NULL;
+      int v = digit ? (int)(digit - alpha) : -1;
       if (v < 0) {
         free(in);
         free(out);
@@ -247,7 +250,156 @@ static zx_value py_b32decode(zx_value ctx, zx_value args) {
   return res;
 }
 
+/* ASCII85, RFC 1924 and Z85 use the same big-endian 32-bit groups. */
+static const char *alphabet85(int kind) {
+  if (kind == 1) {
+    return "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<="
+           ">?@^_`{|}~";
+  }
+  if (kind == 2) {
+    return "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/"
+           "*?&<>()[]{}@%$#";
+  }
+  return NULL;
+}
+
+static Value encode85(Value mode, Value args) {
+  int kind = (int)zx_number(mode);
+  const char *alphabet = alphabet85(kind);
+  size_t n;
+  uint8_t *src = py_bytes_data(zx_get(args, 0), &n);
+  uint8_t *dst = malloc((n / 4 + 1) * 5);
+  size_t used = 0;
+  for (size_t i = 0; i < n; i += 4) {
+    size_t count = n - i < 4 ? n - i : 4;
+    uint32_t word = 0;
+    for (size_t j = 0; j < 4; j++) {
+      word = (word << 8) | (j < count ? src[i + j] : 0);
+    }
+    if (!kind && !word && count == 4) {
+      dst[used++] = 'z';
+      continue;
+    }
+    for (int j = 4; j >= 0; j--) {
+      unsigned digit = word % 85;
+      dst[used + j] = alphabet ? alphabet[digit] : '!' + digit;
+      word /= 85;
+    }
+    used += count + 1;
+  }
+  Value result = py_make_bytes(dst, used);
+  free(src);
+  free(dst);
+  return result;
+}
+
+static Value decode85(Value mode, Value args) {
+  int kind = (int)zx_number(mode);
+  const char *alphabet = alphabet85(kind);
+  Value input = zx_get(args, 0);
+  size_t n;
+  uint8_t *src =
+      zxv_is_string(input) ? (uint8_t *)py_cstr(input, &n) : py_bytes_data(input, &n);
+  uint8_t *dst = malloc(n * 4 + 4);
+  size_t used = 0;
+  double word = 0;
+  int count = 0;
+  for (size_t i = 0; i <= n; i++) {
+    if (i == n && !count) {
+      break;
+    }
+    if (i < n) {
+      int c = src[i];
+      if (!kind && c && strchr(" \t\n\r\v", c)) {
+        continue;
+      }
+      if (!kind && c == 'z' && !count) {
+        memset(dst + used, 0, 4);
+        used += 4;
+        continue;
+      }
+      const char *digit = alphabet && c ? strchr(alphabet, c) : NULL;
+      int value = alphabet ? (digit ? (int)(digit - alphabet) : -1) : c - '!';
+      if (value < 0 || value >= 85) {
+        free(src);
+        free(dst);
+        py_throw("ValueError", "invalid base85 digit");
+      }
+      word = word * 85 + value;
+      if (++count < 5) {
+        continue;
+      }
+    }
+    for (int j = count; j < 5; j++) {
+      word = word * 85 + 84;
+    }
+    if (word > 4294967295.0) {
+      free(src);
+      free(dst);
+      py_throw("ValueError", "base85 overflow");
+    }
+    uint32_t bits = (uint32_t)word;
+    for (int j = 0; j < count - 1; j++) {
+      dst[used++] = (uint8_t)(bits >> (24 - 8 * j));
+    }
+    count = 0;
+    word = 0;
+  }
+  Value result = py_make_bytes(dst, used);
+  free(src);
+  free(dst);
+  return result;
+}
+
+static Value encode_lines(Value ctx, Value args) {
+  (void)ctx;
+  Value encoded = b64_encode_impl(args, 0);
+  size_t n = (size_t)zx_length(encoded), used = 0;
+  Value out = zxv_new_bytes(zx(n + (n + 75) / 76));
+  for (size_t i = 0; i < n; i++) {
+    zx_set(out, used++, zx_get(encoded, i));
+    if (i + 1 == n || i % 76 == 75) {
+      zx_set(out, used++, 10);
+    }
+  }
+  return out;
+}
+
+static Value convert_stream(Value encode, Value args) {
+  Value input = zx_get(args, 0), output = zx_get(args, 1);
+  for (;;) {
+    Value block =
+        zx_truth(encode) ? zx_method(input, "read", 57) : zx_method(input, "readline");
+    if (!zx_length(block)) {
+      break;
+    }
+    Value converted = zx_truth(encode) ? encode_lines(zx_undefined(), zx_list(block))
+                                       : b64_decode_impl(zx_list(block), 0);
+    zx_method(output, "write", converted);
+  }
+  return zx_null();
+}
+
 static void zx_module_init(void) {
+  zxv_export("encodebytes", zxv_bind(encode_lines, zx_undefined()),
+             "(input: Uint8Array) => Uint8Array");
+  zxv_export("decodebytes", zxv_bind(py_b64decode, zx_undefined()),
+             "(input: Uint8Array) => Uint8Array");
+  zxv_export("encode", zxv_bind(convert_stream, zx_bool(1)),
+             "(input: any, output: any) => void");
+  zxv_export("decode", zxv_bind(convert_stream, zx_bool(0)),
+             "(input: any, output: any) => void");
+  zxv_export("b32hexencode", zxv_bind(py_b32encode, zx_bool(1)),
+             "(s: Uint8Array) => Uint8Array");
+  zxv_export("b32hexdecode", zxv_bind(py_b32decode, zx_bool(1)),
+             "(s: any) => Uint8Array");
+  zxv_export("a85encode", zxv_bind(encode85, zx(0)), "(s: Uint8Array) => Uint8Array");
+  zxv_export("a85decode", zxv_bind(decode85, zx(0)), "(s: any) => Uint8Array");
+  zxv_export("b85encode", zxv_bind(encode85, zx(1)), "(s: Uint8Array) => Uint8Array");
+  zxv_export("b85decode", zxv_bind(decode85, zx(1)), "(s: any) => Uint8Array");
+  zxv_export("z85encode", zxv_bind(encode85, zx(2)), "(s: Uint8Array) => Uint8Array");
+  zxv_export("z85decode", zxv_bind(decode85, zx(2)), "(s: any) => Uint8Array");
+
   zxv_export("b64encode", zxv_bind(py_b64encode, zxv_undefined()),
              "(s: Uint8Array) => Uint8Array");
   zxv_export("b64decode", zxv_bind(py_b64decode, zxv_undefined()),
