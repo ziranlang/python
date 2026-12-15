@@ -4,11 +4,15 @@
   "license": "BSD-3-Clause",
   "description": "Portable C99 implementations of Python standard and scientific library APIs for Python, TypeScript, JavaScript, Lua, Java and C.",
   "dependencies": {
+    "ziran/text": "39a89d78d802eabf7fddbef52f7a729bb15da43f",
     "ziran/bytes": "7d11031676f28a22395102a3e73fc5aca0515d03",
     "ziran/csv": "90618737d764736261b638cbe47cc93f54635b17",
     "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
   },
   "entries": {
+    "colorsys": { "source": "colorsys.c", "kind": "library" },
+    "fnmatch": { "source": "fnmatch.c", "kind": "library" },
+    "textwrap": { "source": "textwrap.c", "kind": "library" },
     "queue": { "source": "queue.c", "kind": "library" },
     "simple_queue": { "source": "simple_queue.c", "kind": "library" },
     "codecs": { "source": "codecs.c", "kind": "library" },

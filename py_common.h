@@ -33,6 +33,10 @@ static void py_throw_val(const char *kind, zx_value message) {
 static size_t py_split_args(zx_value args, zx_value *kw_out) {
   size_t n = (size_t)zxv_length(args);
   *kw_out = zxv_undefined();
+  while (n > 0 &&
+         zxv_equal(zxv_get(args, zxv_number((double)(n - 1))), zxv_undefined())) {
+    n--;
+  }
   if (n > 0) {
     zx_value last = zxv_get(args, zxv_number((double)(n - 1)));
     if (!py_absent(last) && zxv_equal(zxv_typeof(last), zxv_string("object"))) {
@@ -42,10 +46,6 @@ static size_t py_split_args(zx_value args, zx_value *kw_out) {
         n--;
       }
     }
-  }
-  while (n > 0 &&
-         zxv_equal(zxv_get(args, zxv_number((double)(n - 1))), zxv_undefined())) {
-    n--;
   }
   return n;
 }
@@ -74,6 +74,29 @@ static zx_value py_require_arg(zx_value args, size_t n, size_t index, zx_value k
     py_throw("TypeError", name ? name : "missing required argument");
   }
   return v;
+}
+
+/* Python keyword names are part of each function's public contract. Validate
+ * before extracting values so misspellings and duplicate arguments are errors. */
+static void py_validate_keywords(zx_value kw, size_t positional,
+                                 const char *const *names, size_t count) {
+  if (py_absent(kw)) {
+    return;
+  }
+  zx_value keys = zxv_keys(kw);
+  for (size_t i = 0; i < (size_t)zxv_length(keys); i++) {
+    zx_value key = zxv_get(keys, zxv_number((double)i));
+    size_t index = 0;
+    while (index < count && !zxv_equal(key, zxv_string(names[index]))) {
+      index++;
+    }
+    if (index == count) {
+      py_throw("TypeError", "unexpected keyword argument");
+    }
+    if (index < positional) {
+      py_throw("TypeError", "multiple values for argument");
+    }
+  }
 }
 
 /* Decode a ZX UTF-16 string to a heap-allocated NUL-terminated UTF-8 buffer. */
@@ -244,22 +267,22 @@ static zx_value py_to_array(zx_value it) {
     return out;
   }
   if (zxv_is_string(it)) {
-    char *s = py_cstr(it, NULL);
     zx_value out = zxv_array();
-    size_t idx = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p;) {
-      size_t char_len = 1;
-      if ((*p & 0xe0) == 0xc0) {
-        char_len = 2;
-      } else if ((*p & 0xf0) == 0xe0) {
-        char_len = 3;
-      } else if ((*p & 0xf8) == 0xf0) {
-        char_len = 4;
+    size_t idx = 0, units = (size_t)zxv_length(it);
+    for (size_t at = 0; at < units;) {
+      size_t end = at + 1;
+      unsigned first = (unsigned)zxv_char_code(it, (double)at);
+      if (first >= 0xd800 && first <= 0xdbff && end < units) {
+        unsigned second = (unsigned)zxv_char_code(it, (double)end);
+        if (second >= 0xdc00 && second <= 0xdfff) {
+          end++;
+        }
       }
-      zxv_set(out, zxv_number((double)idx++), py_str_n((const char *)p, char_len));
-      p += char_len;
+      zxv_set(
+          out, zxv_number((double)idx++),
+          zxv_method2(it, "slice", zxv_number((double)at), zxv_number((double)end)));
+      at = end;
     }
-    free(s);
     return out;
   }
   if (!py_absent(it) && zxv_equal(zxv_typeof(zxv_get(it, zxv_string("__iter__"))),
