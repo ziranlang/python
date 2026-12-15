@@ -1,0 +1,367 @@
+#include "py_common.h"
+#include "../bytes/utf8.h"
+#include <zx.h>
+
+static Value file_text(Value bytes);
+
+/* Input is a line of UTF-8 bytes on the command-line host. Only the
+ * terminating LF is removed. A final unterminated line is still a value. */
+static Value input_line(Value unused, Value args) {
+  (void)unused;
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 1 || !py_absent(kw)) {
+    py_throw("TypeError", "input expects at most one positional argument");
+  }
+  if (n) {
+    Value prompt = utf8_bytes(zx_text(zx_get(args, 0)));
+    for (int i = 0; i < zx_length(prompt); i++) {
+      if (putchar((int)byte_at(prompt, i)) == EOF) {
+        py_throw("OSError", "error writing prompt");
+      }
+    }
+    fflush(stdout);
+  }
+  Value bytes = zx_array();
+  int c;
+  size_t length = 0;
+  while ((c = getchar()) != EOF && c != '\n') {
+    zx_set(bytes, length++, c);
+  }
+  if (c == EOF && !length) {
+    py_throw("EOFError", "EOF when reading a line");
+  }
+  return file_text(bytes);
+}
+
+/* Keep FILE pointers inside the C adapter. Reopening the same path shares
+ * contents, while each Python file object owns its cursor and lifetime. */
+typedef struct PyFile {
+  FILE *file;
+  int binary, readable, writable;
+  double id;
+  struct PyFile *next;
+} PyFile;
+
+static PyFile *files;
+static double serial;
+
+static PyFile **lookup_file(Value self) {
+  double id = zx_number(zx_get(self, "$handle"));
+  PyFile **entry = &files;
+  while (*entry && (*entry)->id != id) {
+    entry = &(*entry)->next;
+  }
+  return entry;
+}
+
+static PyFile *require_file(Value self) {
+  PyFile *entry = *lookup_file(self);
+  if (!entry) {
+    py_throw("ValueError", "I/O operation on closed file");
+  }
+  return entry;
+}
+
+static void check_arity(Value args, int minimum, int maximum) {
+  int count = zx_length(args);
+  if (count < minimum || count > maximum) {
+    py_throw("TypeError", "invalid file method argument count");
+  }
+}
+
+static Value exit_file(Value self, Value args) {
+  (void)args;
+  PyFile **link = lookup_file(self);
+  PyFile *entry = *link;
+  if (entry) {
+    *link = entry->next;
+    zx_set(self, "closed", zx_bool(1));
+    int status = fclose(entry->file);
+    free(entry);
+    if (status) {
+      py_throw("OSError", "file close failed");
+    }
+  }
+  return zx_null();
+}
+
+static Value close_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  return exit_file(self, args);
+}
+
+static Value readable_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  return zx_bool(require_file(self)->readable);
+}
+
+static Value writable_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  return zx_bool(require_file(self)->writable);
+}
+
+static Value seekable_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  require_file(self);
+  return zx_bool(1);
+}
+
+static Value enter_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  require_file(self);
+  return self;
+}
+
+static Value flush_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  if (fflush(require_file(self)->file)) {
+    py_throw("OSError", "file flush failed");
+  }
+  return zx_null();
+}
+
+static Value tell_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  return zx(ftell(require_file(self)->file));
+}
+
+static long integer_arg(Value value) {
+  if (!zxv_is_number(value) || zx_number(value) != floor(zx_number(value))) {
+    py_throw("TypeError", "an integer is required");
+  }
+  if (fabs(zx_number(value)) > 2147483647) {
+    py_throw("OverflowError", "offset too large");
+  }
+  return (long)zx_number(value);
+}
+
+static Value seek_file(Value self, Value args) {
+  check_arity(args, 1, 2);
+  PyFile *entry = require_file(self);
+  long offset = integer_arg(zx_get(args, 0));
+  long origin = zx_length(args) > 1 ? integer_arg(zx_get(args, 1)) : 0;
+  if (origin < 0 || origin > 2 || (!origin && offset < 0)) {
+    py_throw("ValueError", "invalid seek");
+  }
+  if (!entry->binary && origin && offset) {
+    py_throw("OSError", "nonzero relative seek on text stream");
+  }
+  if (fseek(entry->file, offset, origin)) {
+    py_throw("OSError", "file seek failed");
+  }
+  return zx(ftell(entry->file));
+}
+
+static Value decode_text(Value bytes, Value ignored) {
+  (void)ignored;
+  Value pending = zx_undefined();
+  return read_utf8(bytes, 0, zx_length(bytes), &pending, 0, 1);
+}
+
+static Value file_text(Value bytes) {
+  Value result = zxv_protect(zxv_bind(decode_text, bytes));
+  if (!zx_truth(zx_get(result, 0))) {
+    Value error = zx_get(result, 1);
+    if (zx_equal(zx_get(error, "code"), "ERR_ENCODING_INVALID_ENCODED_DATA")) {
+      py_throw("UnicodeDecodeError", "invalid UTF-8 sequence");
+    }
+    zxv_throw(error);
+  }
+  return zx_get(result, 1);
+}
+
+static Value read_data(Value self, Value args, int line) {
+  check_arity(args, 0, 1);
+  PyFile *entry = require_file(self);
+  if (!entry->readable) {
+    py_throw("OSError", "not readable");
+  }
+  Value size = zx_get(args, 0);
+  long limit = py_absent(size) ? -1 : integer_arg(size);
+  Value bytes = zx_array();
+  size_t count = 0;
+  long units = 0;
+  while (limit < 0 || units < limit) {
+    int c = fgetc(entry->file);
+    if (c == EOF) {
+      break;
+    }
+    if (!entry->binary && c == '\r') {
+      int next = fgetc(entry->file);
+      if (next != '\n' && next != EOF) {
+        ungetc(next, entry->file);
+      }
+      c = '\n';
+    }
+    zx_set(bytes, count++, c);
+    if (!entry->binary && c >= 0xc0) {
+      int remaining = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+      while (remaining--) {
+        int next = fgetc(entry->file);
+        if (next == EOF) {
+          break;
+        }
+        zx_set(bytes, count++, next);
+      }
+    }
+    units++;
+    if (line && c == '\n') {
+      break;
+    }
+  }
+  if (ferror(entry->file)) {
+    py_throw("OSError", "file read failed");
+  }
+  return entry->binary ? zxv_new_bytes(bytes) : file_text(bytes);
+}
+
+static Value read_file(Value self, Value args) {
+  return read_data(self, args, 0);
+}
+
+static Value readline_file(Value self, Value args) {
+  return read_data(self, args, 1);
+}
+
+static Value write_file(Value self, Value args) {
+  check_arity(args, 1, 1);
+  PyFile *entry = require_file(self);
+  if (!entry->writable) {
+    py_throw("OSError", "not writable");
+  }
+  Value value = zx_get(args, 0);
+  if (entry->binary) {
+    value = py_contiguous_bytes(value);
+    if (!py_is_bytes(value)) {
+      py_throw("TypeError", "a bytes-like object is required");
+    }
+  } else if (!zxv_is_string(value)) {
+    py_throw("TypeError", "write requires a string");
+  }
+  Value bytes = entry->binary ? value : utf8_bytes(value);
+  int written = 0;
+  for (int i = 0; i < zx_length(bytes); i++) {
+    int byte = (int)byte_at(bytes, i);
+    if (fputc(byte, entry->file) == EOF) {
+      py_throw("OSError", "file write failed");
+    }
+    if (entry->binary || (byte & 0xc0) != 0x80) {
+      written++;
+    }
+  }
+  return zx(written);
+}
+
+static Value open_file(Value unused, Value args) {
+  (void)unused;
+  Value kw;
+  size_t count = py_split_args(args, &kw);
+  static const char *const names[] = {"file", "mode", "buffering", "encoding"};
+  py_validate_keywords(kw, count, names, 4);
+  Value path = py_require_arg(args, count, 0, kw, "file");
+  Value mode = py_arg(args, count, 1, kw, "mode", zx("r"));
+  Value encoding = py_arg(args, count, 3, kw, "encoding", zx_null());
+  if (!zxv_is_string(path) || !zxv_is_string(mode)) {
+    py_throw("TypeError", "expected a string path and mode");
+  }
+  if (count > 4 || !zx_equal(py_arg(args, count, 2, kw, "buffering", zx(-1)), -1)) {
+    py_throw("NotImplementedError", "only default buffering is supported");
+  }
+  int op = 0, binary = 0, text_mode = 0, update = 0;
+  for (int i = 0; i < zx_length(mode); i++) {
+    int c = (int)zx_char_code(mode, i);
+    if ((c == 'r' || c == 'w' || c == 'a' || c == 'x') && !op) {
+      op = c;
+    } else if (c == 'b' && !binary) {
+      binary = 1;
+    } else if (c == 't' && !text_mode) {
+      text_mode = 1;
+    } else if (c == '+' && !update) {
+      update = 1;
+    } else {
+      py_throw("ValueError", "invalid mode");
+    }
+  }
+  if (!op || (binary && text_mode)) {
+    py_throw("ValueError", "invalid mode");
+  }
+  if (!py_absent(encoding)) {
+    if (binary) {
+      py_throw("ValueError", "binary mode doesn't take an encoding argument");
+    }
+    if (!zxv_is_string(encoding)) {
+      py_throw("TypeError", "encoding must be a string");
+    }
+    Value name = zx_method(encoding, "toLowerCase");
+    if (!zx_equal(name, "utf-8") && !zx_equal(name, "utf8") &&
+        !zx_equal(name, "utf_8")) {
+      py_throw("LookupError", "only UTF-8 files are supported");
+    }
+  }
+  size_t length;
+  char *name = py_cstr(path, &length);
+  if (strlen(name) != length) {
+    free(name);
+    py_throw("ValueError", "embedded null character");
+  }
+  if (op == 'x') {
+    FILE *prior = fopen(name, "rb");
+    if (prior) {
+      fclose(prior);
+      free(name);
+      py_throw("FileExistsError", "file already exists");
+    }
+  }
+  char flags[4] = {op == 'x' ? 'w' : op, 'b', update ? '+' : 0, 0};
+  FILE *file = fopen(name, flags);
+  free(name);
+  if (!file) {
+    py_throw("FileNotFoundError", "file or directory not found");
+  }
+  /* Python append/update starts at EOF even when reading is enabled. */
+  if (op == 'a' && update && fseek(file, 0, SEEK_END)) {
+    fclose(file);
+    py_throw("OSError", "file seek failed");
+  }
+  if (binary) {
+    /* TextIOWrapper preserves the original mode. Buffered binary files
+     * expose the raw stream's canonical mode after truncation. */
+    flags[0] = op == 'w' && update ? 'r' : op;
+    mode = zxv_string(flags);
+  }
+  PyFile *entry = malloc(sizeof(PyFile));
+  if (!entry) {
+    fclose(file);
+    py_throw("MemoryError", "cannot allocate file object");
+  }
+  entry->next = files;
+  files = entry;
+  entry->id = ++serial;
+  entry->file = file;
+  entry->binary = binary;
+  entry->readable = update || op == 'r';
+  entry->writable = update || op != 'r';
+  Value self =
+      zx_props("$handle", entry->id, "name", path, "mode", mode, "closed", zx_bool(0));
+  zx_set(self, "readable", zxv_bind(readable_file, self));
+  zx_set(self, "writable", zxv_bind(writable_file, self));
+  zx_set(self, "seekable", zxv_bind(seekable_file, self));
+  zx_set(self, "read", zxv_bind(read_file, self));
+  zx_set(self, "readline", zxv_bind(readline_file, self));
+  zx_set(self, "write", zxv_bind(write_file, self));
+  zx_set(self, "seek", zxv_bind(seek_file, self));
+  zx_set(self, "tell", zxv_bind(tell_file, self));
+  zx_set(self, "flush", zxv_bind(flush_file, self));
+  zx_set(self, "close", zxv_bind(close_file, self));
+  zx_set(self, "__enter__", zxv_bind(enter_file, self));
+  zx_set(self, "__exit__", zxv_bind(exit_file, self));
+  return self;
+}
+
+static void zx_module_init(void) {
+  zxv_export("input", zxv_bind(input_line, zx_null()), "(prompt?: string) => string");
+  zxv_export(
+      "open", zxv_bind(open_file, zx_null()),
+      "(file: string, mode?: string, buffering?: number, encoding?: string) => any");
+}

@@ -52,6 +52,7 @@
     "itertools": { "source": "itertools.c", "kind": "library" },
     "functools": { "source": "functools.c", "kind": "library" },
     "argparse": { "source": "argparse.c", "kind": "library" },
+    "builtin_io": { "source": "builtin_io.c", "kind": "library" },
     "tkinter": { "source": "tkinter.c", "kind": "library" },
     "tkinter_ttk": { "source": "tkinter_ttk.c", "kind": "library" },
     "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }

@@ -194,6 +194,9 @@ static Value stream(Value binary, Value args) {
 }
 
 static void zx_module_init(void) {
+  zxv_export(
+      "open", zxv_import("./builtin_io.c", "open"),
+      "(file: string, mode?: string, buffering?: number, encoding?: string) => any");
   zxv_export("StringIO", zxv_bind(stream, zx_bool(0)),
              "(initial_value?: string) => any");
   zxv_export("BytesIO", zxv_bind(stream, zx_bool(1)),
