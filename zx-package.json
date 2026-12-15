@@ -8,6 +8,11 @@
     "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
   },
   "entries": {
+    "calendar": { "source": "calendar.c", "kind": "library" },
+    "stat": { "source": "stat.c", "kind": "library" },
+    "html": { "source": "html.c", "kind": "library" },
+    "keyword": { "source": "keyword.c", "kind": "library" },
+    "genericpath": { "source": "genericpath.c", "kind": "library" },
     "operator": { "source": "operator.c", "kind": "library" },
     "csv": { "source": "csv.c", "kind": "library" },
     "binascii": { "source": "binascii.c", "kind": "library" },
@@ -39,7 +44,7 @@
     "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }
   },
   "hosts": {
-    "include": ["py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
+    "include": ["py_calendar.h", "py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
   },
   "assets": ["LICENSE"]
 }
