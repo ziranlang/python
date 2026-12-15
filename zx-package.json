@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "name": "ziran/python",
+  "license": "BSD-3-Clause",
+  "description": "Portable C99 implementations of Python standard and scientific library APIs for Python, TypeScript, JavaScript, Lua, Java and C.",
+  "entries": {
+    "exceptions": { "source": "exceptions.c", "kind": "library" },
+    "pil": { "source": "pil.c", "kind": "library" },
+    "yaml": { "source": "yaml.c", "kind": "library" },
+    "re": { "source": "re.c", "kind": "library" },
+    "pathlib": { "source": "pathlib.c", "kind": "library" },
+    "os_path": { "source": "os_path.c", "kind": "library" },
+    "collections": { "source": "collections.c", "kind": "library" },
+    "heapq": { "source": "heapq.c", "kind": "library" },
+    "bisect": { "source": "bisect.c", "kind": "library" },
+    "datetime": { "source": "datetime.c", "kind": "library" },
+    "struct": { "source": "struct.c", "kind": "library" },
+    "base64": { "source": "base64.c", "kind": "library" },
+    "random": { "source": "random.c", "kind": "library" },
+    "statistics": { "source": "statistics.c", "kind": "library" },
+    "requests": { "source": "requests.c", "kind": "library" },
+    "urllib_parse": { "source": "urllib_parse.c", "kind": "library" },
+    "numpy": { "source": "numpy.c", "kind": "library" },
+    "numpy_linalg": { "source": "numpy_linalg.c", "kind": "library" },
+    "itertools": { "source": "itertools.c", "kind": "library" },
+    "functools": { "source": "functools.c", "kind": "library" },
+    "argparse": { "source": "argparse.c", "kind": "library" },
+    "tkinter": { "source": "tkinter.c", "kind": "library" },
+    "tkinter_ttk": { "source": "tkinter_ttk.c", "kind": "library" },
+    "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }
+  },
+  "hosts": {
+    "include": ["py_common.h", "py_numpy.h", "py_tkinter.h"]
+  },
+  "assets": ["LICENSE"]
+}
