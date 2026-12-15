@@ -2,68 +2,34 @@
   "format": 1,
   "name": "ziran/python",
   "license": "BSD-3-Clause",
-  "description": "Portable C99 implementations of Python standard and scientific library APIs for Python, TypeScript, JavaScript, Lua, Java and C.",
+  "description": "Python runtime support for intrinsic buffers, built-in streams, JSON strings and exceptions.",
   "dependencies": {
-    "ziran/crypto": "ae7a4cf17ef8646d3d190fed5d35d2b274052249",
-    "ziran/text": "39a89d78d802eabf7fddbef52f7a729bb15da43f",
-    "ziran/bytes": "7d11031676f28a22395102a3e73fc5aca0515d03",
-    "ziran/csv": "90618737d764736261b638cbe47cc93f54635b17",
-    "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
+    "ziran/bytes": "b4e658d6e06fa9d1b7894d2eb4381944e86257f2"
   },
   "entries": {
-    "difflib": { "source": "difflib.c", "kind": "library" },
-    "shlex": { "source": "shlex.c", "kind": "library" },
-    "colorsys": { "source": "colorsys.c", "kind": "library" },
-    "fnmatch": { "source": "fnmatch.c", "kind": "library" },
-    "formatter": { "source": "formatter.c", "kind": "library" },
-    "json_strings": { "source": "json_strings.c", "kind": "library" },
-    "textwrap": { "source": "textwrap.c", "kind": "library" },
-    "queue": { "source": "queue.c", "kind": "library" },
-    "simple_queue": { "source": "simple_queue.c", "kind": "library" },
-    "codecs": { "source": "codecs.c", "kind": "library" },
-    "encodings": { "source": "encodings.c", "kind": "library" },
-    "contextvars": { "source": "contextvars.c", "kind": "library" },
-    "pyio": { "source": "pyio.c", "kind": "library" },
-    "io": { "source": "io.c", "kind": "library" },
-    "buffers": { "source": "buffers.c", "kind": "library" },
-    "calendar": { "source": "calendar.c", "kind": "library" },
-    "stat": { "source": "stat.c", "kind": "library" },
-    "html": { "source": "html.c", "kind": "library" },
-    "keyword": { "source": "keyword.c", "kind": "library" },
-    "genericpath": { "source": "genericpath.c", "kind": "library" },
-    "operator": { "source": "operator.c", "kind": "library" },
-    "csv": { "source": "csv.c", "kind": "library" },
-    "binascii": { "source": "binascii.c", "kind": "library" },
-    "zlib": { "source": "zlib.c", "kind": "library" },
-    "gzip": { "source": "gzip.c", "kind": "library" },
-    "exceptions": { "source": "exceptions.c", "kind": "library" },
-    "pil": { "source": "pil.c", "kind": "library" },
-    "yaml": { "source": "yaml.c", "kind": "library" },
-    "re": { "source": "re.c", "kind": "library" },
-    "pathlib": { "source": "pathlib.c", "kind": "library" },
-    "os_path": { "source": "os_path.c", "kind": "library" },
-    "collections": { "source": "collections.c", "kind": "library" },
-    "heapq": { "source": "heapq.c", "kind": "library" },
-    "bisect": { "source": "bisect.c", "kind": "library" },
-    "datetime": { "source": "datetime.c", "kind": "library" },
-    "struct": { "source": "struct.c", "kind": "library" },
-    "base64": { "source": "base64.c", "kind": "library" },
-    "random": { "source": "random.c", "kind": "library" },
-    "statistics": { "source": "statistics.c", "kind": "library" },
-    "requests": { "source": "requests.c", "kind": "library" },
-    "urllib_parse": { "source": "urllib_parse.c", "kind": "library" },
-    "numpy": { "source": "numpy.c", "kind": "library" },
-    "numpy_linalg": { "source": "numpy_linalg.c", "kind": "library" },
-    "itertools": { "source": "itertools.c", "kind": "library" },
-    "functools": { "source": "functools.c", "kind": "library" },
-    "argparse": { "source": "argparse.c", "kind": "library" },
-    "builtin_io": { "source": "builtin_io.c", "kind": "library" },
-    "tkinter": { "source": "tkinter.c", "kind": "library" },
-    "tkinter_ttk": { "source": "tkinter_ttk.c", "kind": "library" },
-    "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }
+    "buffers": {
+      "source": "buffers.c",
+      "kind": "library"
+    },
+    "builtin_io": {
+      "source": "builtin_io.c",
+      "kind": "library"
+    },
+    "exceptions": {
+      "source": "exceptions.c",
+      "kind": "library"
+    },
+    "json_strings": {
+      "source": "json_strings.c",
+      "kind": "library"
+    }
   },
   "hosts": {
-    "include": ["argparse_format.h", "argparse_options.h", "numpy_index.h", "numpy_join.h", "numpy_linalg.h", "numpy_linalg_dense.h", "numpy_linalg_eigen.h", "numpy_linalg_einsum.h", "numpy_linalg_svd.h", "numpy_linalg_tensor.h", "numpy_methods.h", "numpy_numeric.h", "numpy_order.h", "numpy_reduce.h", "numpy_shape.h", "numpy_signal.h", "numpy_types.h", "numpy_ufunc.h", "path_protocol.h", "py_calendar.h", "py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
+    "include": [
+      "py_common.h"
+    ]
   },
-  "assets": ["LICENSE"]
+  "assets": [
+    "LICENSE"
+  ]
 }
