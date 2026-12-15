@@ -244,6 +244,12 @@ static Value ap_action(Value boolean, Value args) {
   return spec;
 }
 
+static int ap_no_value(Value act) {
+  return zx_equal(act, "store_true") || zx_equal(act, "store_false") ||
+         zx_equal(act, "store_const") || zx_equal(act, "append_const") ||
+         zx_equal(act, "count") || zx_equal(act, "boolean") || zx_equal(act, "help");
+}
+
 #include "argparse_format.h"
 
 static zx_value ap_add_argument(zx_value self, zx_value args) {
@@ -293,6 +299,7 @@ static zx_value ap_add_argument(zx_value self, zx_value args) {
   zx_set(spec, "metavar", py_arg(args, 0, 0, kw, "metavar", zx_null()));
   zx_set(spec, "const", py_arg(args, 0, 0, kw, "const", zx_null()));
   zx_value specs = zxv_get(self, zxv_string("_specs"));
+  zx_set(spec, "_index", zx(zx_length(specs)));
   zxv_set(specs, zxv_number(zxv_length(specs)), spec);
   return spec;
 }
@@ -307,7 +314,12 @@ static zx_value sub_add_parser(zx_value self, zx_value args) {
   zx_value sub =
       ap_make_parser(zx_join(zx_get(self, "prog"), " ", name),
                      py_arg(args, n, 2, kw, "description", zx_null()), zx_null(), kw);
-  zxv_set(zxv_get(self, zxv_string("_map")), name, sub);
+  Value map = zx_get(self, "_map"),
+        aliases = py_to_array(py_arg(args, 0, 0, kw, "aliases", zx_array()));
+  zx_set(map, name, sub);
+  for (int i = 0; i < zx_length(aliases); i++) {
+    zx_set(map, zx_get(aliases, i), sub);
+  }
   return sub;
 }
 
@@ -317,26 +329,99 @@ static zx_value ap_add_subparsers(zx_value self, zx_value args) {
   zx_value dest = py_arg(args, 0, 0, kw, "dest", zxv_string("==SUPPRESS=="));
   zx_value sub = zxv_record("dest", dest, "_map", zxv_object());
   zx_set(sub, "prog", zx_get(self, "prog"));
+  zx_set(sub, "required", py_arg(args, 0, 0, kw, "required", zx_bool(0)));
   zxv_set(sub, zxv_string("add_parser"), zxv_bind(sub_add_parser, sub));
   zxv_set(self, zxv_string("_subs"), sub);
   return sub;
 }
 
-static zx_value convert_arg_value(zx_value spec, zx_value raw) {
+static void parse_error(Value self, Value message) {
+  if (zx_truth(zx_get(self, "exit_on_error"))) {
+    ap_error(self, zx_list(message));
+  }
+  py_throw_val("ArgumentError", message);
+}
+
+static Value argument_name(Value sp) {
+  Value names = zx_get(sp, "option_strings");
+  return zx_length(names) ? zx_method(names, "join", "/") : zx_get(sp, "dest");
+}
+
+static void option_error(Value parser, Value spec, Value text) {
+  parse_error(parser, zx_join("argument ", argument_name(spec), ": ", text));
+}
+
+static Value choice_error(Value value, Value choices) {
+  Value label = zxv_is_string(value) ? zx_join("'", value, "'") : zx_text(value);
+  return zx_join("invalid choice: ", label, " (choose from ",
+                 zx_method(choices, "join", ", "), ")");
+}
+
+static Value convert_call(Value context, Value args) {
+  (void)args;
+  return zx_call(zx_get(context, 0), zx_get(context, 1));
+}
+
+/* argv contains complete decimal tokens. Do not truncate fractions for int
+ * or accept an underscore unless it separates two digits. */
+static Value numeric_argument(Value parser, Value spec, Value type, Value raw) {
+  Value trimmed = zx_method(raw, "trim");
+  size_t n;
+  char *buf = py_cstr(trimmed, &n), *end = NULL;
+  int integer = zx_equal(type, "int"), bad = 0;
+  size_t out = 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = buf[i];
+    int digit = c >= '0' && c <= '9';
+    if (c == '_') {
+      if (!i || i + 1 == n || buf[i - 1] < '0' || buf[i - 1] > '9' ||
+          buf[i + 1] < '0' || buf[i + 1] > '9') {
+        bad = 1;
+      }
+      continue;
+    }
+    if (!digit && (integer ? i != 0 || (c != '+' && c != '-')
+                           : c == 'x' || c == 'X' || c == '(')) {
+      bad = 1;
+    }
+    buf[out++] = c;
+  }
+  buf[out] = 0;
+  double num = strtod(buf, &end);
+  bad = bad || !out || end != buf + out;
+  free(buf);
+  if (bad) {
+    option_error(parser, spec, zx_join("invalid ", type, " value: '", raw, "'"));
+  }
+  return zx(num);
+}
+
+static Value convert_arg_value(Value parser, Value spec, Value raw) {
   zx_value tp = zxv_get(spec, zxv_string("type"));
   zx_value val = raw;
-  if (!py_absent(tp) && zxv_equal(zxv_typeof(tp), zxv_string("function"))) {
-    val = zxv_call1(tp, raw);
-  } else if (zx_equal(tp, "int") || zx_equal(tp, "float")) {
-    char *buf = py_cstr(raw, NULL), *end = NULL;
-    double num =
-        zx_equal(tp, "int") ? (double)strtol(buf, &end, 10) : strtod(buf, &end);
-    int bad = end == buf || *end;
-    free(buf);
-    if (bad) {
-      py_throw("ArgumentError", "invalid numeric argument");
+  int callable = zx_equal(zxv_typeof(tp), "function");
+  Value symbol = callable ? zx_get(tp, "name") : tp;
+  if (zx_equal(symbol, "$int") || zx_equal(tp, "int")) {
+    val = numeric_argument(parser, spec, zx("int"), raw);
+  } else if (zx_equal(symbol, "$float") || zx_equal(tp, "float")) {
+    val = numeric_argument(parser, spec, zx("float"), raw);
+  } else if (callable) {
+    Value outcome = zxv_protect(zxv_bind(convert_call, zx_list(tp, raw)));
+    val = zx_get(outcome, 1);
+    if (!zx_truth(zx_get(outcome, 0))) {
+      Value kind = zx_get(val, "kind");
+      if (zx_equal(kind, "ArgumentTypeError")) {
+        option_error(parser, spec, zx_get(val, "message"));
+      }
+      if (!zx_equal(kind, "TypeError") && !zx_equal(kind, "ValueError")) {
+        zxv_throw(val);
+      }
+      Value name = zx_get(tp, "__name__");
+      if (!zx_truth(name)) {
+        name = zx_get(tp, "name");
+      }
+      option_error(parser, spec, zx_join("invalid ", name, " value: '", raw, "'"));
     }
-    val = zx(num);
   } else if (!py_absent(tp) && !zx_equal(tp, "str")) {
     py_throw("TypeError", "argument type is not callable");
   }
@@ -352,30 +437,10 @@ static zx_value convert_arg_value(zx_value spec, zx_value raw) {
       }
     }
     if (!ok) {
-      py_throw("ValueError", "invalid choice");
+      option_error(parser, spec, choice_error(val, arr));
     }
   }
   return val;
-}
-
-static zx_value find_option_spec(zx_value specs, const char *tok) {
-  size_t slen = (size_t)zxv_length(specs);
-  for (size_t i = 0; i < slen; i++) {
-    zx_value sp = zxv_get(specs, zxv_number((double)i));
-    if (zxv_truth(zxv_get(sp, zxv_string("positional")))) {
-      continue;
-    }
-    zx_value names = zxv_get(sp, zxv_string("names"));
-    for (size_t j = 0; j < (size_t)zxv_length(names); j++) {
-      char *ns = py_cstr(zxv_get(names, zxv_number((double)j)), NULL);
-      int eq = strcmp(ns, tok) == 0;
-      free(ns);
-      if (eq) {
-        return sp;
-      }
-    }
-  }
-  return zxv_null();
 }
 
 static int ap_is_option(Value token) {
@@ -393,12 +458,7 @@ static int ap_is_option(Value token) {
   return option;
 }
 
-static void parse_error(Value self, Value message) {
-  if (zx_truth(zx_get(self, "exit_on_error"))) {
-    ap_error(self, zx_list(message));
-  }
-  py_throw_val("ArgumentError", message);
-}
+#include "argparse_options.h"
 
 static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int mixed) {
   zx_value kw;
@@ -434,112 +494,24 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
   if (mixed && !py_absent(subs)) {
     py_throw("TypeError", "intermixed parsing does not support subparsers");
   }
-  int positional_only = 0;
+  int positional_only = 0, sub_selected = 0;
   for (size_t i = 0; i < argc; i++) {
     zx_value tok_v = zxv_get(argv, zxv_number((double)i));
-    char *tok = py_cstr(tok_v, NULL);
-    if (!positional_only && !strcmp(tok, "--")) {
+    if (!positional_only && zx_equal(tok_v, "--")) {
       positional_only = 1;
-      free(tok);
       continue;
     }
     if (!positional_only && ap_is_option(tok_v)) {
-      char *eq = strchr(tok, '=');
-      zx_value eq_val = zxv_undefined();
-      if (eq) {
-        *eq = 0;
-        eq_val = zxv_string(eq + 1);
-      }
-      zx_value sp = find_option_spec(specs, tok);
-      if (py_absent(sp)) {
-        zxv_set(unknown, zxv_number(zxv_length(unknown)), tok_v);
-        free(tok);
-        continue;
-      }
-      int negative = !strncmp(tok, "--no-", 5);
-      free(tok);
-      zx_value dest = zxv_get(sp, zxv_string("dest"));
-      zx_value act = zxv_get(sp, zxv_string("action"));
-      zxv_set(seen, dest, zxv_boolean(1));
-      if (zx_equal(act, "help")) {
-        ap_write(ap_format_help(self, args), stdout);
-        return ap_exit(self, zx_array());
-      } else if (zx_equal(act, "boolean")) {
-        zx_set(ns, dest, zx_bool(!negative));
-      } else if (zx_equal(act, "store_const")) {
-        zx_set(ns, dest, zx_get(sp, "const"));
-      } else if (zxv_equal(act, zxv_string("store_true"))) {
-        zxv_set(ns, dest, zxv_boolean(1));
-      } else if (zxv_equal(act, zxv_string("store_false"))) {
-        zxv_set(ns, dest, zxv_boolean(0));
-      } else if (zxv_equal(act, zxv_string("count"))) {
-        zxv_set(ns, dest, zxv_number(zxv_as_number(zxv_get(ns, dest)) + 1));
-      } else if (zxv_equal(act, zxv_string("append"))) {
-        zx_value val_raw =
-            !zxv_equal(eq_val, zxv_undefined())
-                ? eq_val
-                : (i + 1 < argc ? zxv_get(argv, zxv_number((double)(++i)))
-                                : py_require_arg(zxv_array(), 0, 0, zxv_undefined(),
-                                                 "expected argument"));
-        zx_value arr = zxv_get(ns, dest);
-        // Appending must not mutate the default shared by subsequent parses.
-        arr = zxv_is_array(arr) ? zx_method(arr, "slice") : zx_array();
-        zxv_set(ns, dest, arr);
-        zxv_set(arr, zxv_number(zxv_length(arr)), convert_arg_value(sp, val_raw));
-      } else {
-        zx_value nargs_v = zxv_get(sp, zxv_string("nargs"));
-        if (zx_equal(nargs_v, "?") || zx_equal(nargs_v, "+") ||
-            zx_equal(nargs_v, "*")) {
-          Value values = zx_array();
-          if (!py_absent(eq_val)) {
-            zx_method(values, "push", convert_arg_value(sp, eq_val));
-          }
-          while (i + 1 < argc && py_absent(eq_val)) {
-            Value next = zx_get(argv, i + 1);
-            if (ap_is_option(next)) {
-              break;
-            }
-            zx_method(values, "push", convert_arg_value(sp, next));
-            i++;
-            if (zx_equal(nargs_v, "?")) {
-              break;
-            }
-          }
-          if (!zx_length(values) && zx_equal(nargs_v, "+")) {
-            py_throw("ArgumentError", "expected at least one argument");
-          }
-          zx_set(ns, dest,
-                 zx_equal(nargs_v, "?")
-                     ? (zx_length(values) ? zx_get(values, 0) : zx_get(sp, "const"))
-                     : values);
-        } else if (zxv_is_number(nargs_v)) {
-          int cnt = (int)zxv_as_number(nargs_v);
-          zx_value list = zxv_array();
-          for (int k = 0; k < cnt; k++) {
-            if (i + 1 >= argc) {
-              py_throw("ValueError", "expected more arguments");
-            }
-            zxv_set(list, zxv_number((double)k),
-                    convert_arg_value(sp, zxv_get(argv, zxv_number((double)(++i)))));
-          }
-          zxv_set(ns, dest, list);
-        } else {
-          zx_value val_raw =
-              !zxv_equal(eq_val, zxv_undefined())
-                  ? eq_val
-                  : (i + 1 < argc ? zxv_get(argv, zxv_number((double)(++i)))
-                                  : py_require_arg(zxv_array(), 0, 0, zxv_undefined(),
-                                                   "expected argument"));
-          zxv_set(ns, dest, convert_arg_value(sp, val_raw));
-        }
+      if (!consume_option(self, ns, seen, argv, &i)) {
+        zx_method(unknown, "push", tok_v);
       }
       continue;
     }
-    free(tok);
     if (!py_absent(subs) && pos_idx >= pos_count) {
       zx_value sub_map = zxv_get(subs, zxv_string("_map"));
       zx_value sub_p = zxv_get(sub_map, tok_v);
       if (!py_absent(sub_p)) {
+        sub_selected = 1;
         if (!zx_equal(zx_get(subs, "dest"), "==SUPPRESS==")) {
           zx_set(ns, zx_get(subs, "dest"), tok_v);
         }
@@ -566,6 +538,11 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
         }
         break;
       }
+      Value names = zxv_keys(sub_map), dest = zx_get(subs, "dest");
+      if (zx_equal(dest, "==SUPPRESS==")) {
+        dest = zx_join("{", zx_method(names, "join", ","), "}");
+      }
+      parse_error(self, zx_join("argument ", dest, ": ", choice_error(tok_v, names)));
     }
     if (pos_idx >= pos_count) {
       zxv_set(unknown, zxv_number(zxv_length(unknown)), tok_v);
@@ -574,14 +551,14 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
     zx_value sp = zxv_get(pos_specs, zxv_number((double)pos_idx++));
     zx_value dest = zxv_get(sp, zxv_string("dest"));
     zx_value nargs_v = zxv_get(sp, zxv_string("nargs"));
-    zxv_set(seen, dest, zxv_boolean(1));
+    zx_set(seen, zx_get(sp, "_index"), zx_bool(1));
     if (zx_equal(nargs_v, "*") || zx_equal(nargs_v, "+") || zx_equal(nargs_v, "...") ||
         zxv_is_number(nargs_v)) {
       zx_value list = mixed ? zx_get(ns, dest) : zx_null();
       if (!zxv_is_array(list)) {
         list = zx_array();
       }
-      zx_method(list, "push", convert_arg_value(sp, tok_v));
+      zx_method(list, "push", convert_arg_value(self, sp, tok_v));
       int rest = zx_equal(nargs_v, "...");
       int limit = zxv_is_number(nargs_v) ? (int)zx_number(nargs_v) : -1;
       while (i + 1 < argc) {
@@ -596,7 +573,7 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
           break;
         }
         zxv_set(list, zxv_number(zxv_length(list)),
-                convert_arg_value(sp, zxv_get(argv, zxv_number((double)(++i)))));
+                convert_arg_value(self, sp, zxv_get(argv, zxv_number((double)(++i)))));
       }
       if (limit >= 0 && zx_length(list) < limit) {
         py_throw("ArgumentError", "expected more arguments");
@@ -606,7 +583,7 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
         pos_idx--;
       }
     } else {
-      zxv_set(ns, dest, convert_arg_value(sp, tok_v));
+      zxv_set(ns, dest, convert_arg_value(self, sp, tok_v));
     }
   }
   Value missing = zx_array();
@@ -617,13 +594,20 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
     int pos_req = zxv_truth(zxv_get(sp, zxv_string("positional"))) &&
                   !zxv_equal(zxv_get(sp, zxv_string("nargs")), zxv_string("?")) &&
                   !zxv_equal(zxv_get(sp, zxv_string("nargs")), zxv_string("*"));
-    if ((req || pos_req) && !zxv_truth(zxv_get(seen, dest))) {
+    if ((req || pos_req) && !zxv_truth(zx_get(seen, i))) {
       zx_method(missing, "push",
                 pos_req ? dest : zx_method(zx_get(sp, "names"), "join", "/"));
-    } else if (!zx_truth(zx_get(seen, dest)) && zxv_is_string(zx_get(ns, dest)) &&
+    } else if (!zx_truth(zx_get(seen, i)) && zxv_is_string(zx_get(ns, dest)) &&
                zx_equal(zx_get(ns, dest), zx_get(sp, "default"))) {
-      zx_set(ns, dest, convert_arg_value(sp, zx_get(ns, dest)));
+      zx_set(ns, dest, convert_arg_value(self, sp, zx_get(ns, dest)));
     }
+  }
+  if (!sub_selected && !py_absent(subs) && zx_truth(zx_get(subs, "required"))) {
+    Value dest = zx_get(subs, "dest");
+    if (zx_equal(dest, "==SUPPRESS==")) {
+      dest = zx_join("{", zx_method(zxv_keys(zx_get(subs, "_map")), "join", ","), "}");
+    }
+    zx_method(missing, "push", dest);
   }
   if (zx_length(missing)) {
     parse_error(self, zx_join("the following arguments are required: ",
@@ -636,17 +620,22 @@ static zx_value parse_impl(zx_value self, zx_value args, int allow_unknown, int 
   Value groups = zx_get(self, "_exclusive");
   for (int i = 0; i < zx_length(groups); i++) {
     Value group = zx_get(groups, i), members = zx_get(group, "members");
-    int count = 0;
+    if (!zx_truth(zx_get(group, "required"))) {
+      continue;
+    }
+    Value names = zx_array();
+    int found = 0;
     for (int j = 0; j < zx_length(members); j++) {
-      if (zx_truth(zx_get(seen, zx_get(zx_get(members, j), "dest")))) {
-        count++;
+      Value member = zx_get(members, j);
+      if (zx_truth(zx_get(seen, zx_get(member, "_index")))) {
+        found = 1;
+        break;
       }
+      zx_method(names, "push", argument_name(member));
     }
-    if (count > 1) {
-      parse_error(self, zx("mutually exclusive arguments"));
-    }
-    if (!count && zx_truth(zx_get(group, "required"))) {
-      parse_error(self, zx("one of the arguments is required"));
+    if (!found) {
+      parse_error(self, zx_join("one of the arguments ", zx_method(names, "join", " "),
+                                " is required"));
     }
   }
   return allow_unknown ? py_tuple_from_array(zxv_list(ns, unknown)) : ns;
@@ -708,6 +697,7 @@ static Value ap_make_parser(Value prog, Value desc, Value epilog, Value kw) {
   zx_set(obj, "usage", py_arg(zx_array(), 0, 0, kw, "usage", zx_null()));
   zx_set(obj, "add_argument", zxv_bind(ap_add_argument, obj));
   zx_set(obj, "add_subparsers", zxv_bind(ap_add_subparsers, obj));
+  zx_set(obj, "allow_abbrev", py_arg(zx_array(), 0, 0, kw, "allow_abbrev", zx_bool(1)));
   zx_set(obj, "exit_on_error",
          py_arg(zx_array(), 0, 0, kw, "exit_on_error", zx_bool(1)));
   zx_set(obj, "parse_args", zxv_bind(ap_parse_args, obj));

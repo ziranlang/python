@@ -53,14 +53,15 @@ static Value ap_label(Value self, Value sp, int usage) {
   int pos = zx_truth(zx_get(sp, "positional"));
   Value label =
       pos ? zx("") : (usage ? zx_get(names, 0) : zx_method(names, "join", ", "));
-  if (zx_equal(act, "store_true") || zx_equal(act, "store_false") ||
-      zx_equal(act, "count") || zx_equal(act, "store_const") || zx_equal(act, "help")) {
-    return label;
-  }
-  if (zx_equal(act, "boolean")) {
-    return zx_method(names, "join", usage ? " | " : ", ");
+  if (ap_no_value(act)) {
+    return zx_equal(act, "boolean") ? zx_method(names, "join", usage ? " | " : ", ")
+                                    : label;
   }
   Value metavar = zx_get(sp, "metavar");
+  Value choices = zx_get(sp, "choices");
+  if (py_absent(metavar) && !py_absent(choices)) {
+    metavar = zx_join("{", zx_method(py_to_array(choices), "join", ","), "}");
+  }
   if (py_absent(metavar)) {
     Value type = zx_get(sp, "type");
     if (zx_equal(zx_get(self, "_style"), "type") && !py_absent(type)) {
@@ -91,6 +92,37 @@ static Value ap_label(Value self, Value sp, int usage) {
     }
   }
   return pos ? metavar : zx_join(label, " ", metavar);
+}
+
+static Value spaces(int n) {
+  Value s = zx("");
+  while (n-- > 0) {
+    s = zx_join(s, " ");
+  }
+  return s;
+}
+
+/* Reserve two terminal columns as Python's HelpFormatter does. Keep each
+ * option and its metavariables together when wrapping the usage line. */
+static Value usage_lines(Value parts) {
+  const char *columns = getenv("COLUMNS");
+  int width = columns ? atoi(columns) : 0;
+  width = width > 0 ? width - 2 : 78;
+  Value line = zx_get(parts, 0), out = zx("");
+  int indent = (int)zx_length(line) + 1;
+  if (indent > width * 3 / 4) {
+    indent = 7;
+  }
+  for (int i = 1; i < zx_length(parts); i++) {
+    Value part = zx_get(parts, i);
+    if ((int)(zx_length(line) + 1 + zx_length(part)) > width) {
+      out = zx_join(out, line, "\n");
+      line = zx_join(spaces(indent), part);
+    } else {
+      line = zx_join(line, " ", part);
+    }
+  }
+  return zx_join(out, line, "\n");
 }
 
 static Value ap_format_usage(Value self, Value args) {
@@ -133,15 +165,7 @@ static Value ap_format_usage(Value self, Value args) {
         parts, "push",
         zx_join("{", zx_method(zxv_keys(zx_get(subs, "_map")), "join", ","), "} ..."));
   }
-  return zx_join(zx_method(parts, "join", " "), "\n");
-}
-
-static Value spaces(int n) {
-  Value s = zx("");
-  while (n-- > 0) {
-    s = zx_join(s, " ");
-  }
-  return s;
+  return usage_lines(parts);
 }
 
 static Value ap_format_help(Value self, Value args) {
