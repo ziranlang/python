@@ -62,7 +62,7 @@
     "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }
   },
   "hosts": {
-    "include": ["py_calendar.h", "py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
+    "include": ["argparse_format.h", "argparse_options.h", "path_protocol.h", "py_calendar.h", "py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
   },
   "assets": ["LICENSE"]
 }
