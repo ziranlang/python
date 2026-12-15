@@ -21,11 +21,23 @@ static Value path_text(Value path) {
   return zx_undefined();
 }
 
+static Value single_arg(Value args, const char *key) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 1) {
+    py_throw("TypeError", "expected one argument");
+  }
+  py_validate_keywords(kw, n, &key, 1);
+  return py_require_arg(args, n, 0, kw, key);
+}
+
 static zx_value op_join(zx_value ctx, zx_value args) {
   (void)ctx;
   zx_value kw;
   size_t n = py_split_args(args, &kw);
-  Value result = path_text(py_require_arg(args, n, 0, kw, "a"));
+  const char *key = "a";
+  py_validate_keywords(kw, n, &key, 1);
+  Value result = path_text(py_require_arg(args, n, 0, kw, key));
   for (size_t i = 1; i < n; i++) {
     Value part = path_text(zx_get(args, i));
     if (!zx_length(result) || zx_truth(zx_method(part, "startsWith", "/"))) {
@@ -40,10 +52,8 @@ static zx_value op_join(zx_value ctx, zx_value args) {
 
 static zx_value op_split(zx_value ctx, zx_value args) {
   (void)ctx;
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
   size_t len = 0;
-  char *s = py_cstr(path_text(py_require_arg(args, n, 0, kw, "p")), &len);
+  char *s = py_cstr(path_text(single_arg(args, "p")), &len);
   size_t slash = len;
   while (slash > 0 && s[slash - 1] != '/') {
     slash--;
@@ -71,10 +81,8 @@ static zx_value op_dirname(zx_value ctx, zx_value args) {
 
 static zx_value op_splitext(zx_value ctx, zx_value args) {
   (void)ctx;
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
   size_t len = 0;
-  char *s = py_cstr(path_text(py_require_arg(args, n, 0, kw, "p")), &len);
+  char *s = py_cstr(path_text(single_arg(args, "p")), &len);
   size_t slash = len;
   while (slash > 0 && s[slash - 1] != '/') {
     slash--;
@@ -104,21 +112,13 @@ static zx_value op_splitext(zx_value ctx, zx_value args) {
 
 static zx_value op_isabs(zx_value ctx, zx_value args) {
   (void)ctx;
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
-  size_t len = 0;
-  char *s = py_cstr(path_text(py_require_arg(args, n, 0, kw, "s")), &len);
-  int abs = len > 0 && s[0] == '/';
-  free(s);
-  return zxv_boolean(abs);
+  return zx_method(path_text(single_arg(args, "s")), "startsWith", "/");
 }
 
 static zx_value op_normpath(zx_value ctx, zx_value args) {
   (void)ctx;
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
   size_t len = 0;
-  char *s = py_cstr(path_text(py_require_arg(args, n, 0, kw, "path")), &len);
+  char *s = py_cstr(path_text(single_arg(args, "path")), &len);
   if (len == 0) {
     free(s);
     return zxv_string(".");
@@ -190,25 +190,19 @@ static Value fs_query(const char *op, Value key) {
   return zx_call(zx_import("./builtin_io.c", "_filesystem"), zxv_string(op), key);
 }
 
-static Value unary(Value args) {
-  Value kw;
-  size_t n = py_split_args(args, &kw);
-  return path_text(py_require_arg(args, n, 0, kw, "path"));
-}
-
 static Value op_identity(Value ctx, Value args) {
   (void)ctx;
-  return unary(args);
+  return path_text(single_arg(args, "s"));
 }
 
 static Value op_splitdrive(Value ctx, Value args) {
   (void)ctx;
-  return py_tuple_from_array(zx_list("", unary(args)));
+  return py_tuple_from_array(zx_list("", path_text(single_arg(args, "p"))));
 }
 
 static Value op_splitroot(Value ctx, Value args) {
   (void)ctx;
-  Value path = unary(args);
+  Value path = path_text(single_arg(args, "p"));
   int root = 0;
   if (zx_truth(zx_method(path, "startsWith", "/"))) {
     root = zx_truth(zx_method(path, "startsWith", "//")) &&
@@ -229,12 +223,17 @@ static Value absolute(Value path) {
 
 static Value op_abspath(Value ctx, Value args) {
   (void)ctx;
-  return absolute(unary(args));
+  return absolute(path_text(single_arg(args, "path")));
 }
 
 static Value op_realpath(Value missing, Value args) {
   Value kw;
   size_t n = py_split_args(args, &kw);
+  const char *keys[] = {"filename", "strict"};
+  if (n > 2) {
+    py_throw("TypeError", "expected at most two arguments");
+  }
+  py_validate_keywords(kw, n, keys, 2);
   Value path = path_text(py_require_arg(args, n, 0, kw, "filename")),
         strict = py_arg(args, n, 1, kw, "strict", zx_bool(0));
   return zx_call(zx_import("./builtin_io.c", "_filesystem"), "realpath", path,
@@ -244,7 +243,7 @@ static Value op_realpath(Value missing, Value args) {
 
 static Value op_expanduser(Value ctx, Value args) {
   (void)ctx;
-  Value path = unary(args);
+  Value path = path_text(single_arg(args, "path"));
   if (!zx_truth(zx_method(path, "startsWith", "~"))) {
     return path;
   }
@@ -275,7 +274,7 @@ static int var_char(int c) {
 
 static Value op_expandvars(Value ctx, Value args) {
   (void)ctx;
-  Value path = unary(args), out = zx_array();
+  Value path = path_text(single_arg(args, "path")), out = zx_array();
   int n = (int)zx_length(path), last = 0;
   for (int i = 0; i < n;) {
     if (zx_char_code(path, i++) != '$' || i == n) {
@@ -335,10 +334,8 @@ static int prefix_length(Value a, Value b, int limit) {
 }
 
 static Value op_common(Value lexical, Value args) {
-  Value kw;
-  size_t n = py_split_args(args, &kw);
-  Value paths = py_to_array(py_require_arg(args, n, 0, kw, "paths"));
   int prefix = zx_truth(lexical);
+  Value paths = py_to_array(single_arg(args, prefix ? "m" : "paths"));
   if (!zx_length(paths)) {
     if (prefix) {
       return zx("");
@@ -381,6 +378,11 @@ static Value op_relpath(Value ctx, Value args) {
   (void)ctx;
   Value kw;
   size_t n = py_split_args(args, &kw);
+  const char *keys[] = {"path", "start"};
+  if (n > 2) {
+    py_throw("TypeError", "expected at most two arguments");
+  }
+  py_validate_keywords(kw, n, keys, 2);
   Value path = path_text(py_require_arg(args, n, 0, kw, "path")),
         start = py_arg(args, n, 1, kw, "start", zx_null());
   if (!zx_length(path)) {
@@ -406,9 +408,11 @@ static Value predicate_stat(Value request, Value args) {
 }
 
 static Value op_predicate(Value op, Value args) {
-  Value path = zx_get(args, 0);
-  if (!zxv_is_number(path)) {
-    path = unary(args);
+  Value path = single_arg(args, zx_equal(op, "isdir") ? "s" : "path");
+  int accepts_fd =
+      zx_equal(op, "isdir") || zx_equal(op, "isfile") || zx_equal(op, "exists");
+  if (!accepts_fd || !zxv_is_number(path)) {
+    path = path_text(path);
   }
   /* Neither junctions nor Dev Drives exist in a POSIX namespace. */
   if (zx_equal(op, "isjunction") || zx_equal(op, "isdevdrive")) {
@@ -465,14 +469,29 @@ static Value checked_stat(Value path) {
 }
 
 static Value op_stat_field(Value field, Value args) {
-  Value kw;
-  size_t n = py_split_args(args, &kw);
-  return zx_get(checked_stat(py_require_arg(args, n, 0, kw, "filename")), field);
+  return zx_get(checked_stat(single_arg(args, "filename")), field);
 }
 
-static Value op_same(Value stat_args, Value args) {
-  Value a = zx_get(args, 0), b = zx_get(args, 1);
-  if (!zx_truth(stat_args)) {
+static Value op_same(Value op, Value args) {
+  int stats = zx_equal(op, "samestat"), fds = zx_equal(op, "sameopenfile");
+  const char *keys[] = {stats ? "s1"
+                        : fds ? "fp1"
+                              : "f1",
+                        stats ? "s2"
+                        : fds ? "fp2"
+                              : "f2"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 2) {
+    py_throw("TypeError", "expected two arguments");
+  }
+  py_validate_keywords(kw, n, keys, 2);
+  Value a = py_require_arg(args, n, 0, kw, keys[0]),
+        b = py_require_arg(args, n, 1, kw, keys[1]);
+  if (fds && (!zxv_is_number(a) || !zxv_is_number(b))) {
+    py_throw("TypeError", "expected integer file descriptors");
+  }
+  if (!stats) {
     a = checked_stat(a);
     b = checked_stat(b);
   }
@@ -550,10 +569,10 @@ static void zx_module_init(void) {
              "(path: string) => number");
   zxv_export("getctime", zxv_bind(op_stat_field, zx("st_ctime")),
              "(path: string) => number");
-  zxv_export("samefile", zxv_bind(op_same, zx_bool(0)),
+  zxv_export("samefile", zxv_bind(op_same, zx("samefile")),
              "(left: string, right: string) => boolean");
-  zxv_export("sameopenfile", zxv_bind(op_same, zx_bool(0)),
+  zxv_export("sameopenfile", zxv_bind(op_same, zx("sameopenfile")),
              "(left: number, right: number) => boolean");
-  zxv_export("samestat", zxv_bind(op_same, zx_bool(1)),
+  zxv_export("samestat", zxv_bind(op_same, zx("samestat")),
              "(left: any, right: any) => boolean");
 }
