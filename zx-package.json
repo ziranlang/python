@@ -3,7 +3,15 @@
   "name": "ziran/python",
   "license": "BSD-3-Clause",
   "description": "Portable C99 implementations of Python standard and scientific library APIs for Python, TypeScript, JavaScript, Lua, Java and C.",
+  "dependencies": {
+    "ziran/csv": "90618737d764736261b638cbe47cc93f54635b17",
+    "ziran/zip": "a2bb6da55d123f3cb62ba148e64088cb50854481"
+  },
   "entries": {
+    "csv": { "source": "csv.c", "kind": "library" },
+    "binascii": { "source": "binascii.c", "kind": "library" },
+    "zlib": { "source": "zlib.c", "kind": "library" },
+    "gzip": { "source": "gzip.c", "kind": "library" },
     "exceptions": { "source": "exceptions.c", "kind": "library" },
     "pil": { "source": "pil.c", "kind": "library" },
     "yaml": { "source": "yaml.c", "kind": "library" },
@@ -30,7 +38,7 @@
     "tkinter_messagebox": { "source": "tkinter_messagebox.c", "kind": "library" }
   },
   "hosts": {
-    "include": ["py_common.h", "py_numpy.h", "py_tkinter.h"]
+    "include": ["py_common.h", "py_compression.h", "py_numpy.h", "py_tkinter.h"]
   },
   "assets": ["LICENSE"]
 }
