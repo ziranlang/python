@@ -1,3 +1,14 @@
+# User exception construction
+
+Python class allocation now forwards constructor arguments through the generic
+base setup hook. The exception registry supplies that hook and a bound
+initializer: allocation fills BaseException state before a user initializer,
+while `super().__init__` can replace the inherited arguments without resetting
+exception chaining. Instance class identity stays with the user class;
+matching walks that class's bases rather than requiring a builtin kind on the
+catch target. The existing tuple builder and exception constructors own the
+state; no new exception hierarchy or frontend-specific constructor is added.
+
 # Python SHA-3 adapter
 
 The six `_sha3` constructors use `ziran/crypto:sha3.h`; no permutation or

@@ -42,10 +42,42 @@ static Value construct(Value name, Value args) {
   return result;
 }
 
+/* Class allocation initializes BaseException state before a user __init__.
+ * The bound initializer also supports super().__init__ on the same instance. */
+static Value initialize_exception(Value context, Value args) {
+  Value self = zx_get(context, "self");
+  Value initial = construct(zx_get(context, "name"), args);
+  Value keys = zxv_keys(initial);
+  for (unsigned i = 0; i < zx_length(keys); i++) {
+    Value key = zx_get(keys, i);
+    if (zx_equal(key, "args") || zx_equal(key, "message") || zx_equal(key, "value") ||
+        zx_equal(key, "code") || zx_equal(key, "exceptions")) {
+      zx_set(self, key, zx_get(initial, key));
+    }
+  }
+  return zx_null();
+}
+
+static Value setup_exception(Value name, Value args) {
+  Value self = zx_get(args, 0), values = zx_get(args, 1);
+  if (!zxv_is_array(values)) {
+    values = zx_array();
+  }
+  Value initial = construct(name, values), keys = zxv_keys(initial);
+  for (unsigned i = 0; i < zx_length(keys); i++) {
+    Value key = zx_get(keys, i);
+    zx_set(self, key, zx_get(initial, key));
+  }
+  zx_set(self, "__init__",
+         zxv_bind(initialize_exception, zx_props("self", self, "name", name)));
+  return zx_null();
+}
+
 static void define_exception(Value types, Value name, Value base) {
   Value type = zxv_bind(construct, name);
   zx_set(type, "kind", name);
   zx_set(type, "__name__", name);
+  zx_set(type, "$setup", zxv_bind(setup_exception, name));
   Value parent = zx_truth(base) ? zx_get(types, base) : zx_null();
   zx_set(type, "__base__", parent);
   if (!py_absent(parent)) {
@@ -92,21 +124,21 @@ static int matches(Value types, Value obj, Value target) {
     return 0;
   }
   Value kind = zx_get(obj, "kind");
-  if (py_absent(target) || py_absent(kind)) {
+  if (py_absent(target)) {
     return 0;
   }
   Value wanted = zx_get(target, "kind");
-  if (py_absent(wanted)) {
-    return 0;
-  }
   Value type = zx_equal(zxv_typeof(obj), "function") ? obj : zx_get(obj, "$type");
-  if (py_absent(type)) {
+  if (py_absent(type) && !py_absent(kind)) {
     type = zx_get(types, kind);
   }
   if (!py_absent(type) &&
       (!py_absent(zx_get(type, "__bases__")) || !py_absent(zx_get(type, "__base__")) ||
        zx_equal(type, zx_get(types, "BaseException")))) {
     return derives_from(type, target);
+  }
+  if (py_absent(kind) || py_absent(wanted)) {
+    return 0;
   }
   /* Some C libraries still throw a bare kind and message, with no class. */
   return (py_absent(type) ? zx_equal(wanted, kind) : zx_equal(type, target)) ||
