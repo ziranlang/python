@@ -1,3 +1,13 @@
+# Python SHA-3 adapter
+
+The six `_sha3` constructors use `ziran/crypto:sha3.h`; no permutation or
+sponge logic lives in the adapter. Research and licensing are recorded in
+the crypto package's `SHA3.md`. The existing `py_common.h` buffer conversion,
+byte construction and keyword validation support streaming updates, isolated
+copies and snapshot digests. SHAKE requires a length and can squeeze beyond
+one rate block; SHA-3 rejects a digest length. Constructors accept the
+CPython 3.13.5 data/string and usedforsecurity keyword contract.
+
 # Shared Python decoder policies
 
 The C99 headers are BSD-3-Clause and operate on portable ZX values. They do not

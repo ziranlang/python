@@ -5,7 +5,7 @@
   "description": "Python runtime support for buffers, streams, JSON strings, exceptions, hash objects and HMAC.",
   "dependencies": {
     "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
-    "ziran/crypto": "d7627f6cfeffd657b0d75d0993941b59b697a65c",
+    "ziran/crypto": "30777aa8eac018aa8430a5676571deaf0778574c",
     "ziran/math": "ee91e0f4dd208b20dad8b264651d2873e937c5dc",
     "ziran/json": "47061932003c4c738975a19b07af4163e0b97e26"
   },
@@ -32,6 +32,10 @@
     },
     "json_strings": {
       "source": "json_strings.c",
+      "kind": "library"
+    },
+    "sha3": {
+      "source": "sha3.c",
       "kind": "library"
     }
   },
