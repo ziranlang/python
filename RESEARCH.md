@@ -6,6 +6,19 @@ in the Python adapter; no compression code is duplicated. The review used
 CPython 3.13.5's public-domain `_blake2` wrapper and its documented parameter
 ranges. The core reuse and licensing review is in `ziran/crypto/BLAKE2.md`.
 
+Integer arguments are validated before packing the parameter block. C-int
+fields apply `__index__`; unsigned fields require an integer. Decimal integer
+conversion fills the original 4-, 6- or 8-byte field directly, so a 64-bit
+node offset never passes through a floating-point approximation. Python's
+integral-float distinction remains a separate shared runtime limitation.
+
+# MIME databases
+
+The implementation and reuse decision are recorded in [MIMETYPES.md](MIMETYPES.md).
+The adapter shares HTTP's configurable C99 resolver and parser and Text's URI
+and Unicode helpers. CPython's licensed default tables and their exact source
+hash are retained separately from the neutral HTTP core.
+
 # User exception construction
 
 Python class allocation now forwards constructor arguments through the generic

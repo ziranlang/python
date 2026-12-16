@@ -130,34 +130,104 @@ static Value hash_object(Value ctx) {
   return h;
 }
 
+/* Preserve wide Python integers until their bytes reach the parameter block.
+ * A C-int parameter supports __index__; Clinic's unsigned fields require an
+ * actual int. Never coerce a BigInt through the dynamic unary-plus primitive. */
 static double integer(Value value) {
-  if (!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean")) {
+  if (!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean") &&
+      !zx_equal(zxv_typeof(value), "bigint")) {
     Value method = py_absent(value) ? zx_undefined() : zx_get(value, "__index__");
     if (!zx_equal(zxv_typeof(method), "function")) {
       py_throw("TypeError", "object cannot be interpreted as an integer");
     }
     value = zxv_call0(method);
   }
+  if (zx_equal(zxv_typeof(value), "bigint")) {
+    char *text = py_cstr(value, NULL);
+    size_t i = text[0] == '-' ? 1 : 0;
+    double number = 0;
+    for (; text[i]; i++) {
+      number = number * 10 + text[i] - '0';
+      if (number > 2147483648.0) {
+        free(text);
+        py_throw("OverflowError", "integer does not fit in a C int");
+      }
+    }
+    if (text[0] == '-') {
+      number = -number;
+    }
+    free(text);
+    if (number < -2147483648.0 || number > 2147483647.0) {
+      py_throw("OverflowError", "integer does not fit in a C int");
+    }
+    return number;
+  }
+  if (!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean")) {
+    py_throw("TypeError", "object cannot be interpreted as an integer");
+  }
   double n = zx_number(value);
-  if ((!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean")) ||
-      !isfinite(n) || floor(n) != n) {
+  if (!isfinite(n) || floor(n) != n) {
     py_throw("TypeError", "object cannot be interpreted as an integer");
   }
   return n;
 }
 
 static double parameter(Value kw, const char *name, double fallback, double minimum,
-                        double maximum, int overflow) {
+                        double maximum) {
   Value value = py_arg(zx_array(), 0, 0, kw, name, zxv_number(fallback));
   double n = integer(value);
-  if (!overflow && (n < -2147483648.0 || n > 2147483647.0)) {
+  if (n < -2147483648.0 || n > 2147483647.0) {
     py_throw("OverflowError", "integer does not fit in a C int");
   }
   if (n < minimum || n > maximum) {
-    py_throw(overflow && n > maximum ? "OverflowError" : "ValueError",
-             "parameter out of range");
+    py_throw("ValueError", "parameter out of range");
   }
   return n;
+}
+
+static void unsigned_parameter(uint8_t *out, unsigned length, Value kw,
+                               const char *name) {
+  Value value = py_arg(zx_array(), 0, 0, kw, name, zxv_number(0));
+  char *text;
+  if (zx_equal(zxv_typeof(value), "bigint")) {
+    text = py_cstr(value, NULL);
+  } else if (zxv_is_number(value) || zx_equal(zxv_typeof(value), "boolean")) {
+    double number = zx_number(value);
+    if (!isfinite(number) || floor(number) != number) {
+      py_throw("TypeError", "an integer is required");
+    }
+    if (number < 0) {
+      py_throw("ValueError", "parameter cannot be negative");
+    }
+    if (number >= 18446744073709551616.0) {
+      py_throw("OverflowError", "integer does not fit unsigned parameter");
+    }
+    char digits[32];
+    snprintf(digits, sizeof digits, "%.0f", number);
+    text = py_strdup(digits);
+  } else {
+    py_throw("TypeError", "an integer is required");
+    return;
+  }
+  if (text[0] == '-') {
+    free(text);
+    py_throw("ValueError", "parameter cannot be negative");
+  }
+  uint8_t bytes[8] = {0};
+  for (size_t i = 0; text[i]; i++) {
+    unsigned carry = (unsigned)(text[i] - '0');
+    for (unsigned j = 0; j < length; j++) {
+      carry += 10 * bytes[j];
+      bytes[j] = (uint8_t)carry;
+      carry >>= 8;
+    }
+    if (carry) {
+      free(text);
+      py_throw("OverflowError", "integer does not fit unsigned parameter");
+    }
+  }
+  free(text);
+  memcpy(out, bytes, length);
 }
 
 static Value buffer(Value value) {
@@ -166,13 +236,6 @@ static Value buffer(Value value) {
     py_throw("TypeError", "object supporting the buffer API required");
   }
   return data;
-}
-
-static void little(uint8_t *out, double value, unsigned length) {
-  for (unsigned i = 0; i < length; i++) {
-    out[i] = (uint8_t)fmod(value, 256);
-    value = floor(value / 256);
-  }
 }
 
 static Value create(Value spec, Value args) {
@@ -214,16 +277,14 @@ static Value create(Value spec, Value args) {
     py_throw("ValueError", "key, salt or personalization is too long");
   }
   uint8_t parameters[64] = {0}, key_bytes[64] = {0};
-  parameters[0] = (uint8_t)parameter(kw, "digest_size", maximum, 1, maximum, 0);
+  parameters[0] = (uint8_t)parameter(kw, "digest_size", maximum, 1, maximum);
   parameters[1] = (uint8_t)zx_length(key);
-  parameters[2] = (uint8_t)parameter(kw, "fanout", 1, 0, 255, 0);
-  parameters[3] = (uint8_t)parameter(kw, "depth", 1, 1, 255, 0);
-  little(parameters + 4, parameter(kw, "leaf_size", 0, 0, 4294967295.0, 1), 4);
-  double offset = parameter(kw, "node_offset", 0, 0,
-                            small ? 281474976710655.0 : 18446744073709549568.0, 1);
-  little(parameters + 8, offset, small ? 6 : 8);
-  parameters[small ? 14 : 16] = (uint8_t)parameter(kw, "node_depth", 0, 0, 255, 0);
-  parameters[small ? 15 : 17] = (uint8_t)parameter(kw, "inner_size", 0, 0, maximum, 0);
+  parameters[2] = (uint8_t)parameter(kw, "fanout", 1, 0, 255);
+  parameters[3] = (uint8_t)parameter(kw, "depth", 1, 1, 255);
+  unsigned_parameter(parameters + 4, 4, kw, "leaf_size");
+  unsigned_parameter(parameters + 8, small ? 6 : 8, kw, "node_offset");
+  parameters[small ? 14 : 16] = (uint8_t)parameter(kw, "node_depth", 0, 0, 255);
+  parameters[small ? 15 : 17] = (uint8_t)parameter(kw, "inner_size", 0, 0, maximum);
   for (unsigned i = 0; i < zx_length(key); i++) {
     key_bytes[i] = (uint8_t)zx_number(zx_get(key, i));
   }

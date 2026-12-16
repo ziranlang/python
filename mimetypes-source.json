@@ -1,0 +1,11 @@
+{
+  "reference": "CPython 3.13.5",
+  "source": "/usr/lib/python3.13/mimetypes.py",
+  "sha256": "a6074f9516d69b046c97f75392ad0cc5eb3ab1b9c17ef3ba6731e2d9db12dd43",
+  "tables": {
+    "_suffix_map_default": 6,
+    "_encodings_map_default": 5,
+    "_types_map_default": 154,
+    "_common_types_default": 8
+  }
+}

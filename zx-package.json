@@ -7,7 +7,9 @@
     "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
     "ziran/crypto": "bab3b00472583fbcd6510ad3d6d8fc99790ae0e2",
     "ziran/math": "6f61ff1aa1e54b22f4adefb949b83ec6c343a2f8",
-    "ziran/json": "5bc4e9fa72192e856b294677035b1f18ed32f784"
+    "ziran/json": "5bc4e9fa72192e856b294677035b1f18ed32f784",
+    "ziran/http": "7d1e3e66b3624b826977fb58affa6723a142ae1d",
+    "ziran/text": "a1cb6e02531823ff030290934c80c97f9be887eb"
   },
   "entries": {
     "buffers": {
@@ -45,6 +47,10 @@
     "slices": {
       "source": "slices.c",
       "kind": "library"
+    },
+    "mimetypes": {
+      "source": "mimetypes.c",
+      "kind": "library"
     }
   },
   "hosts": {
@@ -54,11 +60,15 @@
       "py_args.h",
       "py_slice.h",
       "py_values.h",
-      "py_json_error.h"
+      "py_json_error.h",
+      "mimetypes_defaults.h"
     ]
   },
   "assets": [
     "LICENSE",
-    "SLICES.md"
+    "SLICES.md",
+    "LICENSE-CPython.txt",
+    "mimetypes-source.json",
+    "MIMETYPES.md"
   ]
 }
