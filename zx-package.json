@@ -41,6 +41,10 @@
     "blake2": {
       "source": "blake2.c",
       "kind": "library"
+    },
+    "slices": {
+      "source": "slices.c",
+      "kind": "library"
     }
   },
   "hosts": {
@@ -54,6 +58,7 @@
     ]
   },
   "assets": [
-    "LICENSE"
+    "LICENSE",
+    "SLICES.md"
   ]
 }

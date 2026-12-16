@@ -51,4 +51,108 @@ static inline ZxRange py_slice_plan(zx_value args, long long length) {
   return range;
 }
 
+/* Slice construction retains bounds verbatim. Conversion belongs to indices,
+ * so a caller can use a slice as an indexing expression without evaluating an
+ * arbitrary bound's __index__ method. */
+static zx_value py_slice_field(zx_value value, zx_value args) {
+  (void)args;
+  return value;
+}
+
+static zx_value py_slice_readonly(zx_value context, zx_value args) {
+  (void)context;
+  (void)args;
+  py_throw("AttributeError", "readonly attribute");
+  return zxv_null();
+}
+
+static zx_value py_slice_indices_readonly(zx_value context, zx_value args) {
+  (void)context;
+  (void)args;
+  py_throw("AttributeError", "'slice' object attribute 'indices' is read-only");
+  return zxv_null();
+}
+
+static zx_value py_slice_mutation(zx_value context, zx_value args) {
+  (void)context;
+  zx_value name = zxv_get(args, zxv_number(0));
+  if (zxv_equal(name, zxv_string("start")) || zxv_equal(name, zxv_string("stop")) ||
+      zxv_equal(name, zxv_string("step"))) {
+    return py_slice_readonly(zxv_null(), args);
+  }
+  if (zxv_equal(name, zxv_string("indices"))) {
+    return py_slice_indices_readonly(zxv_null(), args);
+  }
+  py_throw_val(
+      "AttributeError",
+      zxv_method1(zxv_list(zxv_string("'slice' object has no attribute '"), name,
+                           zxv_string("' and no __dict__ for setting new attributes")),
+                  "join", zxv_string("")));
+  return zxv_null();
+}
+
+static zx_value py_slice_indices(zx_value bounds, zx_value args) {
+  zx_value kw;
+  size_t count = py_split_args(args, &kw);
+  if (!py_absent(kw) && zxv_length(zxv_keys(kw))) {
+    py_throw("TypeError", "slice.indices() takes no keyword arguments");
+  }
+  if (count != 1) {
+    char message[96];
+    snprintf(message, sizeof(message),
+             "slice.indices() takes exactly one argument (%zu given)", count);
+    py_throw("TypeError", message);
+  }
+  zx_value length = zxv_get(args, zxv_number(0));
+  if (!zxv_is_number(length) && !zxv_equal(zxv_typeof(length), zxv_string("boolean"))) {
+    zx_value conversion = zxv_get(length, zxv_string("__index__"));
+    if (zxv_equal(zxv_typeof(conversion), zxv_string("function"))) {
+      length = zxv_call0(conversion);
+    }
+  }
+  double number = zxv_as_number(length);
+  if ((!zxv_is_number(length) &&
+       !zxv_equal(zxv_typeof(length), zxv_string("boolean"))) ||
+      !isfinite(number) || floor(number) != number) {
+    py_throw_val(
+        "TypeError",
+        zxv_method1(
+            zxv_list(zxv_string("'"), py_type_name(length),
+                     zxv_string("' object cannot be interpreted as an integer")),
+            "join", zxv_string("")));
+  }
+  if (number < 0) {
+    py_throw("ValueError", "length should not be negative");
+  }
+  if (number >= 9223372036854775808.0) {
+    py_throw("OverflowError", "slice length exceeds the supported index range");
+  }
+  ZxRange range = py_slice_plan(bounds, (long long)number);
+  return py_tuple_from_array(zxv_list(zxv_number((double)range.first),
+                                      zxv_number((double)range.stop),
+                                      zxv_number((double)range.step)));
+}
+
+static inline zx_value py_slice_new(zx_value start, zx_value stop, zx_value step) {
+  zx_value bounds = zxv_list(py_absent(start) ? zxv_null() : start,
+                             py_absent(stop) ? zxv_null() : stop,
+                             py_absent(step) ? zxv_null() : step);
+  zx_value object = zxv_record("$slice", zxv_boolean(1));
+  const char *fields[] = {"start", "stop", "step"};
+  for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+    zxv_define_property(
+        object, zxv_string(fields[i]),
+        zxv_record("get",
+                   zxv_bind(py_slice_field, zxv_get(bounds, zxv_number((double)i))),
+                   "set", zxv_bind(py_slice_readonly, zxv_null())));
+  }
+  zxv_define_property(
+      object, zxv_string("indices"),
+      zxv_record("get", zxv_bind(py_slice_field, zxv_bind(py_slice_indices, bounds)),
+                 "set", zxv_bind(py_slice_indices_readonly, zxv_null())));
+  zxv_set(object, zxv_string("__setattr__"), zxv_bind(py_slice_mutation, zxv_null()));
+  zxv_set(object, zxv_string("__delattr__"), zxv_bind(py_slice_mutation, zxv_null()));
+  return object;
+}
+
 #endif
