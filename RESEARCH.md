@@ -1,0 +1,51 @@
+# Shared Python decoder policies
+
+The C99 headers are BSD-3-Clause and operate on portable ZX values. They do not
+depend on CPython headers, refcounts, a native allocator ABI or host JSON errors.
+
+For truth conversion, reviewed the existing `_json.scanstring` option handling,
+`py_common.h`, Python frontend intrinsics and CPython 3.13.5
+[PyObject_IsTrue](https://github.com/python/cpython/blob/v3.13.5/Objects/object.c)
+and [type slots](https://github.com/python/cpython/blob/v3.13.5/Objects/typeobject.c).
+CPython's PSF-licensed C implementation relies on its object layout and cannot
+be reused directly as a portable module. No upstream source is copied.
+Extract the local option handling once into `py_truth`, correcting numeric NaN,
+empty containers, custom boolean/length methods and their tested errors.
+Requests caches the truth-selected numeric callbacks before parsing; that
+selection order remains Requests/JSON decoder policy, not neutral JSON grammar.
+
+The existing `ziran/json` scanner supplies neutral grammar codes and UTF-16
+offsets. `py_json_error.h` converts them to Python messages and codepoint
+positions and constructs shared JSON error fields. Requests supplies its own
+exception hierarchy. CPython requires a following character after four Unicode
+escape digits; the adapter distinguishes that terminal escape from a literal
+backslash using its preceding backslash-run parity. The neutral scanner's
+unterminated-string diagnostic remains unchanged.
+
+The six-frontend `_json` consumer also exposed a missing public text conversion:
+Lua supplies UTF-8 byte strings, while these operations count UTF-16 units before
+mapping Python character indexes. Reuse the existing `zxv_to_string` boundary
+conversion for both encoders and `scanstring`; no codec implementation is copied.
+The `strict` declaration accepts any value because Python applies truth
+conversion. Assertions include literal café/astral input and ASCII Unicode
+escapes, as well as raw controls with false and empty-sequence strict options.
+
+Managed `28e1d48abae6de1fb27b47f2e24da6b1dfcd` passes the corrected `_json`
+clients on TS, JS, Lua, C99 and Java and all six Requests consumers. Its first
+Python cell is invalid because the compiler binary changed. After building the
+checkout first, `da12de8cfded5a09118aa6c31a6495f56637` passes that Python cell
+and all 68 aggregate Python-library entries on each of the six frontends.
+Earlier `4754e3cdf265631b70206d9929509eadb192` exposed the missing UTF-8
+conversion, overly narrow declaration and a C99 empty-array fixture rendering
+error; those failed observations are retained outside Git.
+
+Focused Requests evidence `a68ad3f9f09d26957d58639460e4876334a9` compares 65
+callback observations and 41 error observations with CPython on Linux ZX and
+the corresponding identical images in Chromium. This
+includes truth-selection order, false/true containers, NaN, custom `__bool__`
+and `__len__`, negative length and non-boolean return errors. It does not prove
+every Python object slot, descriptor, scalar type distinction or length/index
+conversion. Integral floating-point provenance is still limited by the shared
+value representation. Package and six-frontend consumer verification are
+recorded with the SDK milestone; these focused checks alone do not establish
+complete Python or Requests conformance.

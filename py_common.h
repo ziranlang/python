@@ -237,6 +237,97 @@ static int py_is_map(zx_value v) {
          zxv_equal(zxv_typeof(zxv_get(v, zxv_string("size"))), zxv_string("number"));
 }
 
+/* Python truth at a C API boundary, shared by decoder options and callbacks.
+ * In particular, NaN is true and empty containers are false. */
+static zx_value py_type_name(zx_value value) {
+  if (py_absent(value)) {
+    return zxv_string("NoneType");
+  }
+  if (zxv_equal(zxv_typeof(value), zxv_string("boolean"))) {
+    return zxv_string("bool");
+  }
+  if (zxv_is_number(value)) {
+    double number = zxv_as_number(value);
+    return zxv_string(isfinite(number) && floor(number) == number ? "int" : "float");
+  }
+  if (zxv_is_string(value)) {
+    return zxv_string("str");
+  }
+  zx_value type = zxv_get(value, zxv_string("$type"));
+  if (!py_absent(type)) {
+    zx_value name = zxv_get(type, zxv_string("__name__"));
+    if (zxv_is_string(name)) {
+      return name;
+    }
+  }
+  if (zxv_is_array(value)) {
+    return zxv_truth(zxv_get(value, zxv_string("$tuple"))) ? zxv_string("tuple")
+                                                           : zxv_string("list");
+  }
+  return py_is_map(value) ? zxv_string("dict") : zxv_string("object");
+}
+
+static int py_truth(zx_value value) {
+  if (zxv_is_number(value)) {
+    return zxv_as_number(value) != 0;
+  }
+  if (!zxv_truth(value)) {
+    return 0;
+  }
+  zx_value method = zxv_get(value, zxv_string("__bool__"));
+  if (zxv_equal(zxv_typeof(method), zxv_string("function"))) {
+    zx_value result = zxv_call0(method);
+    if (!zxv_equal(zxv_typeof(result), zxv_string("boolean"))) {
+      py_throw_val("TypeError",
+                   zxv_concat(zxv_string("__bool__ should return bool, returned "),
+                              py_type_name(result)));
+    }
+    return zxv_truth(result);
+  }
+  if (zxv_is_array(value) || py_is_bytes(value)) {
+    return zxv_length(value) != 0;
+  }
+  method = zxv_get(value, zxv_string("__len__"));
+  if (zxv_equal(zxv_typeof(method), zxv_string("function"))) {
+    zx_value size = zxv_call0(method);
+    if (!zxv_is_number(size) && !zxv_equal(zxv_typeof(size), zxv_string("boolean"))) {
+      zx_value index =
+          py_absent(size) ? zxv_undefined() : zxv_get(size, zxv_string("__index__"));
+      if (zxv_equal(zxv_typeof(index), zxv_string("function"))) {
+        size = zxv_call0(index);
+      }
+    }
+    double number = zxv_as_number(size);
+    if ((!zxv_is_number(size) && !zxv_equal(zxv_typeof(size), zxv_string("boolean"))) ||
+        !isfinite(number) || floor(number) != number) {
+      py_throw_val(
+          "TypeError",
+          zxv_concat(zxv_concat(zxv_string("'"), py_type_name(size)),
+                     zxv_string("' object cannot be interpreted as an integer")));
+    }
+    if (number < 0) {
+      py_throw("ValueError", "__len__() should return >= 0");
+    }
+    if (number >= 9223372036854775808.0) {
+      py_throw("OverflowError", "cannot fit 'int' into an index-sized integer");
+    }
+    return number != 0;
+  }
+  zx_value size = zxv_get(value, zxv_string("size"));
+  if (zxv_is_number(size) && zxv_equal(zxv_typeof(zxv_get(value, zxv_string("has"))),
+                                       zxv_string("function"))) {
+    return zxv_as_number(size) != 0;
+  }
+  if (zxv_equal(zxv_typeof(value), zxv_string("object")) &&
+      py_absent(zxv_get(value, zxv_string("$type"))) &&
+      py_absent(zxv_get(value, zxv_string("kind"))) &&
+      py_absent(zxv_get(value, zxv_string("__str__"))) &&
+      py_absent(zxv_get(value, zxv_string("length")))) {
+    return zxv_length(zxv_keys(value)) != 0;
+  }
+  return 1;
+}
+
 static zx_value py_collect_push(zx_value arr, zx_value args) {
   zx_value val = zxv_get(args, zxv_number(0));
   zxv_set(arr, zxv_number(zxv_length(arr)), val);

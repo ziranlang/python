@@ -12,6 +12,7 @@ static Value encode(Value ascii, Value args) {
   if (py_split_args(args, &kw) != 1 || !py_absent(kw) || !zxv_is_string(text)) {
     py_throw("TypeError", "expected one string");
   }
+  text = zxv_to_string(text);
   Value parts = zx_list("\"");
   int start = 0;
   for (int i = 0; i < zx_length(text); i++) {
@@ -82,26 +83,6 @@ static int hex_digit(Value ch) {
   return -1;
 }
 
-static int strict_mode(Value flag) {
-  if (!zx_truth(flag)) {
-    return 0;
-  }
-  if (zxv_is_array(flag) || py_is_bytes(flag)) {
-    return zx_length(flag) != 0;
-  }
-  if (zx_equal(zxv_typeof(zx_get(flag, "__bool__")), "function")) {
-    return zx_truth(zx_method(flag, "__bool__"));
-  }
-  if (zx_equal(zxv_typeof(zx_get(flag, "__len__")), "function")) {
-    return zx_truth(zx_method(flag, "__len__"));
-  }
-  if (zxv_is_number(zx_get(flag, "size")) &&
-      zx_equal(zxv_typeof(zx_get(flag, "has")), "function")) {
-    return zx_truth(zx_get(flag, "size"));
-  }
-  return 1;
-}
-
 /* The public cursor and errors use Python character indexes, even when an
  * earlier character takes more than one UTF-16 unit in the ZX string. */
 static Value scan(Value unused, Value args) {
@@ -113,12 +94,13 @@ static Value scan(Value unused, Value args) {
       !zxv_is_number(end) || floor(zx_number(end)) != zx_number(end)) {
     py_throw("TypeError", "expected a string and an integer offset");
   }
+  text = zxv_to_string(text);
   Value chars = py_to_array(text), parts = zx_array();
   int size = zx_length(chars);
   if (zx_number(end) < 0 || zx_number(end) > size) {
     py_throw("ValueError", "end is out of bounds");
   }
-  int first = (int)zx_number(end), strict = count == 2 || strict_mode(zx_get(args, 2));
+  int first = (int)zx_number(end), strict = count == 2 || py_truth(zx_get(args, 2));
   for (int i = first; i < size; i++) {
     Value ch = zx_get(chars, i);
     if (zx_equal(ch, "\"")) {
@@ -170,5 +152,5 @@ static void zx_module_init(void) {
   zxv_export("encode_basestring_ascii", zxv_bind(encode, zx_bool(1)),
              "(text: string) => string");
   zxv_export("scanstring", zxv_bind(scan, zx_null()),
-             "(text: string, end: number, strict?: boolean) => [string, number]");
+             "(text: string, end: number, strict?: any) => [string, number]");
 }

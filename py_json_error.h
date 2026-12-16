@@ -47,6 +47,21 @@ static Value py_json_error(Value message, Value doc, Value position) {
 }
 
 static Value py_json_diagnostic(Value doc, ZxJsonDiagnostic diagnostic) {
+  /* CPython requires one more character after the four Unicode digits. The
+   * neutral scanner has already validated them, but reports the missing quote
+   * at EOF. An odd backslash run distinguishes an escape from literal text. */
+  double length = zx_length(doc);
+  if (diagnostic.code == ZX_JSON_STRING_END && length >= 6 &&
+      zx_char_code(doc, length - 5) == 'u') {
+    int slashes = 0;
+    for (double at = length - 6;
+         at > diagnostic.offset && zx_char_code(doc, at) == '\\'; at--) {
+      slashes++;
+    }
+    if (slashes % 2) {
+      diagnostic = zx_json_scan_error(ZX_JSON_UNICODE_ESCAPE, length - 5);
+    }
+  }
   const char *message = "Expecting value";
   switch (diagnostic.code) {
   case ZX_JSON_KEY:

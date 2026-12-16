@@ -4,5 +4,5 @@ export declare const encode_basestring_ascii: (text: string) => string;
 export declare const scanstring: (
   text: string,
   end: number,
-  strict?: boolean
+  strict?: any
 ) => [string, number];
