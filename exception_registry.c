@@ -21,11 +21,15 @@ static Value construct(Value name, Value args) {
                            py_require_arg(args, count, 1, kw, "doc"),
                            py_require_arg(args, count, 2, kw, "pos"));
   }
+  zx_set(result, "__cause__", zx_null());
+  zx_set(result, "__context__", zx_null());
+  zx_set(result, "__suppress_context__", zx_bool(0));
+  zx_set(result, "__traceback__", zx_null());
   if (zx_equal(name, "StopIteration")) {
     zx_set(result, "value", n ? message : zx_null());
   }
   if (zx_equal(name, "SystemExit")) {
-    zx_set(result, "code", n ? message : zx_null());
+    zx_set(result, "code", n > 1 ? values : n ? message : zx_null());
   }
   if (zx_equal(name, "ExceptionGroup") || zx_equal(name, "BaseExceptionGroup")) {
     Value members = zx_get(args, 1);
