@@ -1,4 +1,4 @@
-#include "py_common.h"
+#include "py_slice.h"
 #include <zx.h>
 
 /* A view retains the exporter, including when it is sliced again. Only a
@@ -103,45 +103,19 @@ static Value release(Value self, Value args) {
 static Value view(Value owner, int start, double stride, int n);
 static Value wrap_array(Value data);
 
-static int endpoint(Value input, int initial, int n, int reverse) {
-  if (py_absent(input)) {
-    return initial;
-  }
-  int index = integer(input);
-  if (index < 0) {
-    index += n;
-  }
-  if (index < 0) {
-    return reverse ? -1 : 0;
-  }
-  if (index >= n) {
-    return reverse ? n - 1 : n;
-  }
-  return index;
-}
-
 static Value slice(Value self, Value args) {
-  int n = length(self);
-  Value step = zx_get(args, 2);
-  int stride = py_absent(step) ? 1 : integer(step);
-  if (!stride) {
-    py_throw("ValueError", "slice step cannot be zero");
-  }
-  int reverse = stride < 0;
-  int lo = endpoint(zx_get(args, 0), reverse ? n - 1 : 0, n, reverse);
-  int hi = endpoint(zx_get(args, 1), reverse ? -1 : n, n, reverse);
-  int span = reverse ? lo - hi : hi - lo;
-  int count = span > 0 ? 1 + (span - 1) / abs(stride) : 0;
+  ZxRange range = py_slice_plan(args, length(self));
+  int lo = (int)range.first, count = (int)range.count;
   if (zx_truth(zx_get(self, "$view"))) {
-    Value part =
-        view(zx_get(self, "obj"), count ? position(self, lo) : 0,
-             count > 1 ? stride * zx_number(zx_get(self, "$stride")) : 1, count);
+    Value part = view(
+        zx_get(self, "obj"), count ? position(self, lo) : 0,
+        count > 1 ? (double)range.step * zx_number(zx_get(self, "$stride")) : 1, count);
     zx_set(part, "$type", zx_get(self, "$type"));
     return part;
   }
   Value out = zxv_array();
   for (int i = 0; i < count; i++) {
-    zx_set(out, i, zx_get(zx_get(self, "$data"), lo + i * stride));
+    zx_set(out, i, zx_get(zx_get(self, "$data"), (int)(range.first + i * range.step)));
   }
   Value part = wrap_array(out);
   zx_set(part, "$type", zx_get(self, "$type"));
