@@ -62,13 +62,14 @@ upstream source was copied. The existing BSD-3-Clause Python conversion helpers
 and Math range primitive supply the portable implementation.
 
 Coordinator checks measured 65 constructor/indices observations, two slice
-assignments and 27 attribute observations against CPython on ZX and the portable
-runner. A separate C99 formatter comparison covered 20 observations, including
-the argument counts in slice errors. NumPy consumer checks measured 50 Python
+assignments and 27 attribute observations against CPython on ZX, the portable
+runner, native Linux and actual Chromium. A separate C99 formatter comparison
+covered 20 observations on those targets, including the argument counts in
+slice errors. NumPy consumer checks measured 50 Python
 observations and 20 equivalent index-expression probes across all six portable
 frontends. The generated slice entry also passes its ten operations and nine
-assertions on all six portable frontends. These are focused checks; native and
-Chromium verification and the complete generated example matrix are pending.
-SDK research records contain
+assertions on all six portable frontends. The complete generated matrix passes
+all 72 Python entries on six frontends, including this slice entry, plus six
+72-entry aggregate programs. These are local checks; SDK research records contain
 the command receipts and input hashes. These results do not establish full
 Requests, NumPy or Python compatibility.
