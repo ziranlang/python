@@ -1,0 +1,104 @@
+#ifndef ZIRAN_PY_JSON_ERROR_H
+#define ZIRAN_PY_JSON_ERROR_H
+
+#include "py_common.h"
+#include "../json/scan.h"
+#include <zx.h>
+
+/* CPython json.decoder.JSONDecodeError counts Unicode characters. Its line
+ * search uses a slice ending at pos, while colno retains the supplied pos. */
+static Value py_json_error(Value message, Value doc, Value position) {
+  if (!zxv_is_string(doc) ||
+      (!zxv_is_number(position) && !zx_equal(zxv_typeof(position), "boolean")) ||
+      !isfinite(zx_number(position)) ||
+      floor(zx_number(position)) != zx_number(position)) {
+    py_throw("TypeError", "expected a string document and integer position");
+  }
+  double pos = zx_number(position), length = 0;
+  for (double at = 0; at < zx_length(doc); at++, length++) {
+    double c = zx_char_code(doc, at);
+    if (c >= 55296 && c <= 56319 && at + 1 < zx_length(doc)) {
+      double next = zx_char_code(doc, at + 1);
+      if (next >= 56320 && next <= 57343) {
+        at++;
+      }
+    }
+  }
+  double end = pos < 0 ? fmax(0, length + pos) : fmin(length, pos);
+  double line = 1, last = -1, index = 0;
+  for (double at = 0; index < end; at++, index++) {
+    double c = zx_char_code(doc, at);
+    if (c == 10) {
+      line++;
+      last = index;
+    }
+    if (c >= 55296 && c <= 56319 && at + 1 < zx_length(doc)) {
+      double next = zx_char_code(doc, at + 1);
+      if (next >= 56320 && next <= 57343) {
+        at++;
+      }
+    }
+  }
+  Value description =
+      zx_join(message, ": line ", line, " column ", pos - last, " (char ", pos, ")");
+  return zx_props("kind", "JSONDecodeError", "message", description, "args",
+                  py_tuple_from_array(zx_list(description)), "msg", message, "doc", doc,
+                  "pos", position, "lineno", line, "colno", pos - last);
+}
+
+static Value py_json_diagnostic(Value doc, ZxJsonDiagnostic diagnostic) {
+  const char *message = "Expecting value";
+  switch (diagnostic.code) {
+  case ZX_JSON_KEY:
+    message = "Expecting property name enclosed in double quotes";
+    break;
+  case ZX_JSON_COLON:
+    message = "Expecting ':' delimiter";
+    break;
+  case ZX_JSON_COMMA:
+    message = "Expecting ',' delimiter";
+    break;
+  case ZX_JSON_TRAILING_OBJECT_COMMA:
+    message = "Illegal trailing comma before end of object";
+    break;
+  case ZX_JSON_TRAILING_ARRAY_COMMA:
+    message = "Illegal trailing comma before end of array";
+    break;
+  case ZX_JSON_EXTRA:
+    message = "Extra data";
+    break;
+  case ZX_JSON_STRING_END:
+    message = "Unterminated string starting at";
+    break;
+  case ZX_JSON_CONTROL:
+    message = "Invalid control character at";
+    break;
+  case ZX_JSON_ESCAPE:
+    message = "Invalid \\escape";
+    break;
+  case ZX_JSON_UNICODE_ESCAPE:
+    message = "Invalid \\uXXXX escape";
+    break;
+  case ZX_JSON_DEPTH:
+    py_throw("RecursionError", "JSON nesting exceeds the portable decoder limit");
+    break;
+  default:
+    break;
+  }
+  if (diagnostic.offset == 0 && zx_length(doc) && zx_char_code(doc, 0) == 65279) {
+    message = "Unexpected UTF-8 BOM (decode using utf-8-sig)";
+  }
+  double pos = 0;
+  for (double at = 0; at < diagnostic.offset; at++, pos++) {
+    double c = zx_char_code(doc, at);
+    if (c >= 55296 && c <= 56319 && at + 1 < diagnostic.offset) {
+      double next = zx_char_code(doc, at + 1);
+      if (next >= 56320 && next <= 57343) {
+        at++;
+      }
+    }
+  }
+  return py_json_error(zx(message), doc, zx(pos));
+}
+
+#endif
