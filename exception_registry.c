@@ -29,19 +29,52 @@ static void define_exception(Value types, Value name, Value base) {
   Value type = zxv_bind(construct, name);
   zx_set(type, "kind", name);
   zx_set(type, "__name__", name);
-  zx_set(type, "__base__", zx_truth(base) ? zx_get(types, base) : zx_null());
+  Value parent = zx_truth(base) ? zx_get(types, base) : zx_null();
+  zx_set(type, "__base__", parent);
+  if (!py_absent(parent)) {
+    Value bases = zx_list(parent);
+    if (zx_equal(name, "ExceptionGroup")) {
+      zx_method(bases, "push", zx_get(types, "Exception"));
+    }
+    zx_set(type, "__bases__", py_tuple_from_array(bases));
+  }
   zx_set(types, name, type);
 }
 
-static int matches(Value types, Value kind, Value target) {
+/* Follow class identities, including secondary bases. A shared ancestor in a
+   diamond (or a cycle in user-supplied metadata) only needs one visit. */
+static int derives_from(Value type, Value target) {
+  if (zx_equal(type, target)) {
+    return 1;
+  }
+  Value queue = zx_list(type);
+  for (unsigned i = 0; i < zx_length(queue); i++) {
+    Value current = zx_get(queue, i), bases = zx_get(current, "__bases__");
+    int multiple = zxv_is_array(bases);
+    unsigned count = multiple ? (unsigned)zx_length(bases) : 1;
+    for (unsigned j = 0; j < count; j++) {
+      Value base = multiple ? zx_get(bases, j) : zx_get(current, "__base__");
+      if (zx_equal(base, target)) {
+        return 1;
+      }
+      if (!py_absent(base) && !zx_truth(zx_method(queue, "includes", base))) {
+        zx_method(queue, "push", base);
+      }
+    }
+  }
+  return 0;
+}
+
+static int matches(Value types, Value obj, Value target) {
   if (zxv_is_array(target)) {
     for (int i = 0; i < zx_length(target); i++) {
-      if (matches(types, kind, zx_get(target, i))) {
+      if (matches(types, obj, zx_get(target, i))) {
         return 1;
       }
     }
     return 0;
   }
+  Value kind = zx_get(obj, "kind");
   if (py_absent(target) || py_absent(kind)) {
     return 0;
   }
@@ -49,24 +82,19 @@ static int matches(Value types, Value kind, Value target) {
   if (py_absent(wanted)) {
     return 0;
   }
-  if (zx_equal(wanted, kind)) {
-    return 1;
+  Value type = zx_equal(zxv_typeof(obj), "function") ? obj : zx_get(obj, "$type");
+  if (py_absent(type)) {
+    type = zx_get(types, kind);
   }
-  if (zx_equal(kind, "ExceptionGroup") && zx_equal(wanted, "Exception")) {
-    return 1;
+  if (!py_absent(type) &&
+      (!py_absent(zx_get(type, "__bases__")) || !py_absent(zx_get(type, "__base__")) ||
+       zx_equal(type, zx_get(types, "BaseException")))) {
+    return derives_from(type, target);
   }
-  Value current = zx_get(types, kind);
-  if (py_absent(current)) {
-    /* Module-defined exceptions also derive from Exception. */
-    return zx_equal(wanted, "Exception") || zx_equal(wanted, "BaseException");
-  }
-  while (!py_absent(current)) {
-    if (zx_equal(zx_get(current, "kind"), wanted)) {
-      return 1;
-    }
-    current = zx_get(current, "__base__");
-  }
-  return 0;
+  /* Some C libraries still throw a bare kind and message, with no class. */
+  return (py_absent(type) ? zx_equal(wanted, kind) : zx_equal(type, target)) ||
+         zx_equal(target, zx_get(types, "Exception")) ||
+         zx_equal(target, zx_get(types, "BaseException"));
 }
 
 /* The language helpers reference exceptions in cold error paths. Keep one
@@ -155,8 +183,8 @@ static Value exception_types(Value cache, Value args) {
 
 static Value check_type(Value cache, Value args) {
   Value obj = zx_get(args, 0);
-  return zx_bool(!py_absent(obj) && matches(exception_types(cache, args),
-                                            zx_get(obj, "kind"), zx_get(args, 1)));
+  return zx_bool(!py_absent(obj) &&
+                 matches(exception_types(cache, args), obj, zx_get(args, 1)));
 }
 
 static void zx_module_init(void) {
