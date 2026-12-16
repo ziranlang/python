@@ -39,6 +39,7 @@
     "include": [
       "exception_registry.c",
       "py_common.h",
+      "py_args.h",
       "py_slice.h",
       "py_values.h",
       "py_json_error.h"

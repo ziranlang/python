@@ -6,11 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "py_values.h"
-
-static void py_throw(const char *kind, const char *message) {
-  zxv_throw(zxv_record("kind", zxv_string(kind), "message", zxv_string(message)));
-}
+#include "py_args.h"
 
 static char *py_strdup(const char *s) {
   size_t len = strlen(s);
@@ -20,79 +16,6 @@ static char *py_strdup(const char *s) {
   }
   memcpy(out, s, len + 1);
   return out;
-}
-
-static void py_throw_val(const char *kind, zx_value message) {
-  zxv_throw(zxv_record("kind", zxv_string(kind), "message", message));
-}
-
-static size_t py_split_args(zx_value args, zx_value *kw_out) {
-  size_t n = (size_t)zxv_length(args);
-  *kw_out = zxv_undefined();
-  while (n > 0 &&
-         zxv_equal(zxv_get(args, zxv_number((double)(n - 1))), zxv_undefined())) {
-    n--;
-  }
-  if (n > 0) {
-    zx_value last = zxv_get(args, zxv_number((double)(n - 1)));
-    if (!py_absent(last) && zxv_equal(zxv_typeof(last), zxv_string("object"))) {
-      zx_value kw = zxv_get(last, zxv_string("$keywords"));
-      if (!py_absent(kw)) {
-        *kw_out = kw;
-        n--;
-      }
-    }
-  }
-  return n;
-}
-
-static zx_value py_arg(zx_value args, size_t n, size_t index, zx_value kw,
-                       const char *name, zx_value fallback) {
-  if (index < n) {
-    zx_value v = zxv_get(args, zxv_number((double)index));
-    if (!zxv_equal(v, zxv_undefined())) {
-      return v;
-    }
-  }
-  if (!py_absent(kw) && name) {
-    zx_value v = zxv_get(kw, zxv_string(name));
-    if (!zxv_equal(v, zxv_undefined())) {
-      return v;
-    }
-  }
-  return fallback;
-}
-
-static zx_value py_require_arg(zx_value args, size_t n, size_t index, zx_value kw,
-                               const char *name) {
-  zx_value v = py_arg(args, n, index, kw, name, zxv_undefined());
-  if (zxv_equal(v, zxv_undefined())) {
-    py_throw("TypeError", name ? name : "missing required argument");
-  }
-  return v;
-}
-
-/* Python keyword names are part of each function's public contract. Validate
- * before extracting values so misspellings and duplicate arguments are errors. */
-static void py_validate_keywords(zx_value kw, size_t positional,
-                                 const char *const *names, size_t count) {
-  if (py_absent(kw)) {
-    return;
-  }
-  zx_value keys = zxv_keys(kw);
-  for (size_t i = 0; i < (size_t)zxv_length(keys); i++) {
-    zx_value key = zxv_get(keys, zxv_number((double)i));
-    size_t index = 0;
-    while (index < count && !zxv_equal(key, zxv_string(names[index]))) {
-      index++;
-    }
-    if (index == count) {
-      py_throw("TypeError", "unexpected keyword argument");
-    }
-    if (index < positional) {
-      py_throw("TypeError", "multiple values for argument");
-    }
-  }
 }
 
 /* Decode a ZX UTF-16 string to a heap-allocated NUL-terminated UTF-8 buffer. */

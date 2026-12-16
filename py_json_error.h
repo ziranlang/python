@@ -1,7 +1,8 @@
 #ifndef ZIRAN_PY_JSON_ERROR_H
 #define ZIRAN_PY_JSON_ERROR_H
 
-#include "py_common.h"
+#include "py_args.h"
+#include <math.h>
 #include "../json/scan.h"
 #include <zx.h>
 
@@ -62,37 +63,37 @@ static Value py_json_diagnostic(Value doc, ZxJsonDiagnostic diagnostic) {
       diagnostic = zx_json_scan_error(ZX_JSON_UNICODE_ESCAPE, length - 5);
     }
   }
-  const char *message = "Expecting value";
+  Value message = zx("Expecting value");
   switch (diagnostic.code) {
   case ZX_JSON_KEY:
-    message = "Expecting property name enclosed in double quotes";
+    message = zx("Expecting property name enclosed in double quotes");
     break;
   case ZX_JSON_COLON:
-    message = "Expecting ':' delimiter";
+    message = zx("Expecting ':' delimiter");
     break;
   case ZX_JSON_COMMA:
-    message = "Expecting ',' delimiter";
+    message = zx("Expecting ',' delimiter");
     break;
   case ZX_JSON_TRAILING_OBJECT_COMMA:
-    message = "Illegal trailing comma before end of object";
+    message = zx("Illegal trailing comma before end of object");
     break;
   case ZX_JSON_TRAILING_ARRAY_COMMA:
-    message = "Illegal trailing comma before end of array";
+    message = zx("Illegal trailing comma before end of array");
     break;
   case ZX_JSON_EXTRA:
-    message = "Extra data";
+    message = zx("Extra data");
     break;
   case ZX_JSON_STRING_END:
-    message = "Unterminated string starting at";
+    message = zx("Unterminated string starting at");
     break;
   case ZX_JSON_CONTROL:
-    message = "Invalid control character at";
+    message = zx("Invalid control character at");
     break;
   case ZX_JSON_ESCAPE:
-    message = "Invalid \\escape";
+    message = zx("Invalid \\escape");
     break;
   case ZX_JSON_UNICODE_ESCAPE:
-    message = "Invalid \\uXXXX escape";
+    message = zx("Invalid \\uXXXX escape");
     break;
   case ZX_JSON_DEPTH:
     py_throw("RecursionError", "JSON nesting exceeds the portable decoder limit");
@@ -101,7 +102,7 @@ static Value py_json_diagnostic(Value doc, ZxJsonDiagnostic diagnostic) {
     break;
   }
   if (diagnostic.offset == 0 && zx_length(doc) && zx_char_code(doc, 0) == 65279) {
-    message = "Unexpected UTF-8 BOM (decode using utf-8-sig)";
+    message = zx("Unexpected UTF-8 BOM (decode using utf-8-sig)");
   }
   double pos = 0;
   for (double at = 0; at < diagnostic.offset; at++, pos++) {
@@ -113,7 +114,7 @@ static Value py_json_diagnostic(Value doc, ZxJsonDiagnostic diagnostic) {
       }
     }
   }
-  return py_json_error(zx(message), doc, zx(pos));
+  return py_json_error(message, doc, zx(pos));
 }
 
 #endif
