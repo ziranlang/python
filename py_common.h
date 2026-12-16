@@ -6,11 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ziran_value.h>
-
-static int py_absent(zx_value v) {
-  return zxv_equal(v, zxv_undefined()) || zxv_equal(v, zxv_null());
-}
+#include "py_values.h"
 
 static void py_throw(const char *kind, const char *message) {
   zxv_throw(zxv_record("kind", zxv_string(kind), "message", zxv_string(message)));
@@ -335,11 +331,6 @@ static zx_value py_to_array(zx_value it) {
     return out;
   }
   py_throw("TypeError", "object is not iterable");
-}
-
-static zx_value py_tuple_from_array(zx_value arr) {
-  zxv_set(arr, zxv_string("$tuple"), zxv_boolean(1));
-  return arr;
 }
 
 static zx_value py_map_entries(zx_value m) {

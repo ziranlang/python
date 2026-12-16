@@ -26,7 +26,9 @@
   },
   "hosts": {
     "include": [
-      "py_common.h"
+      "exception_registry.c",
+      "py_common.h",
+      "py_values.h"
     ]
   },
   "assets": [

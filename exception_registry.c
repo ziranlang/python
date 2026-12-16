@@ -1,0 +1,168 @@
+/* CPython 3.13 exception families. Keep class identity stable within a ZX
+   module, including the IOError and EnvironmentError aliases. */
+#include "py_values.h"
+#include <zx.h>
+
+static Value construct(Value name, Value args) {
+  Value values = py_tuple_from_array(zxv_method0(args, "slice"));
+  int n = (int)zx_length(values);
+  Value message = n ? zx_get(values, 0) : zx("");
+  Value result = zx_props("kind", name, "message", message, "args", values);
+  if (zx_equal(name, "StopIteration")) {
+    zx_set(result, "value", n ? message : zx_null());
+  }
+  if (zx_equal(name, "SystemExit")) {
+    zx_set(result, "code", n ? message : zx_null());
+  }
+  if (zx_equal(name, "ExceptionGroup") || zx_equal(name, "BaseExceptionGroup")) {
+    Value members = zx_get(args, 1);
+    if (n != 2 || !zxv_is_array(members) || !zx_length(members)) {
+      zxv_throw(zx_props("kind", "ValueError", "message",
+                         "expected a non-empty exception sequence"));
+    }
+    zx_set(result, "exceptions", py_tuple_from_array(zxv_method0(members, "slice")));
+  }
+  return result;
+}
+
+static void define_exception(Value types, Value name, Value base) {
+  Value type = zxv_bind(construct, name);
+  zx_set(type, "kind", name);
+  zx_set(type, "__name__", name);
+  zx_set(type, "__base__", zx_truth(base) ? zx_get(types, base) : zx_null());
+  zx_set(types, name, type);
+}
+
+static int matches(Value types, Value kind, Value target) {
+  if (zxv_is_array(target)) {
+    for (int i = 0; i < zx_length(target); i++) {
+      if (matches(types, kind, zx_get(target, i))) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+  if (py_absent(target) || py_absent(kind)) {
+    return 0;
+  }
+  Value wanted = zx_get(target, "kind");
+  if (py_absent(wanted)) {
+    return 0;
+  }
+  if (zx_equal(wanted, kind)) {
+    return 1;
+  }
+  if (zx_equal(kind, "ExceptionGroup") && zx_equal(wanted, "Exception")) {
+    return 1;
+  }
+  Value current = zx_get(types, kind);
+  if (py_absent(current)) {
+    /* Module-defined exceptions also derive from Exception. */
+    return zx_equal(wanted, "Exception") || zx_equal(wanted, "BaseException");
+  }
+  while (!py_absent(current)) {
+    if (zx_equal(zx_get(current, "kind"), wanted)) {
+      return 1;
+    }
+    current = zx_get(current, "__base__");
+  }
+  return 0;
+}
+
+/* The language helpers reference exceptions in cold error paths. Keep one
+   set of classes per module and build it only when a caller needs a type. */
+static Value exception_types(Value cache, Value args) {
+  (void)args;
+  Value ready = zx_get(cache, "types");
+  if (!py_absent(ready)) {
+    return ready;
+  }
+  Value types = zx_object();
+  define_exception(types, zx("BaseException"), zx_null());
+  define_exception(types, zx("BaseExceptionGroup"), zx("BaseException"));
+  define_exception(types, zx("Exception"), zx("BaseException"));
+  define_exception(types, zx("GeneratorExit"), zx("BaseException"));
+  define_exception(types, zx("KeyboardInterrupt"), zx("BaseException"));
+  define_exception(types, zx("SystemExit"), zx("BaseException"));
+  define_exception(types, zx("ArithmeticError"), zx("Exception"));
+  define_exception(types, zx("AssertionError"), zx("Exception"));
+  define_exception(types, zx("AttributeError"), zx("Exception"));
+  define_exception(types, zx("BufferError"), zx("Exception"));
+  define_exception(types, zx("EOFError"), zx("Exception"));
+  define_exception(types, zx("ImportError"), zx("Exception"));
+  define_exception(types, zx("LookupError"), zx("Exception"));
+  define_exception(types, zx("MemoryError"), zx("Exception"));
+  define_exception(types, zx("NameError"), zx("Exception"));
+  define_exception(types, zx("OSError"), zx("Exception"));
+  define_exception(types, zx("ReferenceError"), zx("Exception"));
+  define_exception(types, zx("RuntimeError"), zx("Exception"));
+  define_exception(types, zx("StopAsyncIteration"), zx("Exception"));
+  define_exception(types, zx("StopIteration"), zx("Exception"));
+  define_exception(types, zx("SyntaxError"), zx("Exception"));
+  define_exception(types, zx("SystemError"), zx("Exception"));
+  define_exception(types, zx("TypeError"), zx("Exception"));
+  define_exception(types, zx("ValueError"), zx("Exception"));
+  define_exception(types, zx("JSONDecodeError"), zx("ValueError"));
+  define_exception(types, zx("Warning"), zx("Exception"));
+  define_exception(types, zx("BlockingIOError"), zx("OSError"));
+  define_exception(types, zx("BytesWarning"), zx("Warning"));
+  define_exception(types, zx("ChildProcessError"), zx("OSError"));
+  define_exception(types, zx("ConnectionError"), zx("OSError"));
+  define_exception(types, zx("DeprecationWarning"), zx("Warning"));
+  define_exception(types, zx("EncodingWarning"), zx("Warning"));
+  define_exception(types, zx("ExceptionGroup"), zx("BaseExceptionGroup"));
+  define_exception(types, zx("FileExistsError"), zx("OSError"));
+  define_exception(types, zx("FileNotFoundError"), zx("OSError"));
+  define_exception(types, zx("FloatingPointError"), zx("ArithmeticError"));
+  define_exception(types, zx("FutureWarning"), zx("Warning"));
+  define_exception(types, zx("ImportWarning"), zx("Warning"));
+  define_exception(types, zx("IndentationError"), zx("SyntaxError"));
+  define_exception(types, zx("IndexError"), zx("LookupError"));
+  define_exception(types, zx("InterruptedError"), zx("OSError"));
+  define_exception(types, zx("IsADirectoryError"), zx("OSError"));
+  define_exception(types, zx("KeyError"), zx("LookupError"));
+  define_exception(types, zx("ModuleNotFoundError"), zx("ImportError"));
+  define_exception(types, zx("NotADirectoryError"), zx("OSError"));
+  define_exception(types, zx("NotImplementedError"), zx("RuntimeError"));
+  define_exception(types, zx("OverflowError"), zx("ArithmeticError"));
+  define_exception(types, zx("PendingDeprecationWarning"), zx("Warning"));
+  define_exception(types, zx("PermissionError"), zx("OSError"));
+  define_exception(types, zx("ProcessLookupError"), zx("OSError"));
+  define_exception(types, zx("PythonFinalizationError"), zx("RuntimeError"));
+  define_exception(types, zx("RecursionError"), zx("RuntimeError"));
+  define_exception(types, zx("ResourceWarning"), zx("Warning"));
+  define_exception(types, zx("RuntimeWarning"), zx("Warning"));
+  define_exception(types, zx("SyntaxWarning"), zx("Warning"));
+  define_exception(types, zx("TimeoutError"), zx("OSError"));
+  define_exception(types, zx("UnboundLocalError"), zx("NameError"));
+  define_exception(types, zx("UnicodeError"), zx("ValueError"));
+  define_exception(types, zx("UnicodeWarning"), zx("Warning"));
+  define_exception(types, zx("UserWarning"), zx("Warning"));
+  define_exception(types, zx("ZeroDivisionError"), zx("ArithmeticError"));
+  define_exception(types, zx("BrokenPipeError"), zx("ConnectionError"));
+  define_exception(types, zx("ConnectionAbortedError"), zx("ConnectionError"));
+  define_exception(types, zx("ConnectionRefusedError"), zx("ConnectionError"));
+  define_exception(types, zx("ConnectionResetError"), zx("ConnectionError"));
+  define_exception(types, zx("TabError"), zx("IndentationError"));
+  define_exception(types, zx("UnicodeDecodeError"), zx("UnicodeError"));
+  define_exception(types, zx("UnicodeEncodeError"), zx("UnicodeError"));
+  define_exception(types, zx("UnicodeTranslateError"), zx("UnicodeError"));
+  zx_set(types, "EnvironmentError", zx_get(types, "OSError"));
+  zx_set(types, "IOError", zx_get(types, "OSError"));
+  zx_set(cache, "types", types);
+  return types;
+}
+
+static Value check_type(Value cache, Value args) {
+  Value obj = zx_get(args, 0);
+  return zx_bool(!py_absent(obj) && matches(exception_types(cache, args),
+                                            zx_get(obj, "kind"), zx_get(args, 1)));
+}
+
+static void zx_module_init(void) {
+  Value cache = zx_object();
+  Value registry = zx_props("matches", zxv_bind(check_type, cache));
+  zxv_define_property(registry, zx("types"),
+                      zx_props("get", zxv_bind(exception_types, cache)));
+  zxv_export("registry", registry, "Record<string, any>");
+}
