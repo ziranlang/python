@@ -1,3 +1,11 @@
+# BLAKE2 objects
+
+`blake2.c` adapts the shared portable `ziran/crypto` BLAKE2 core. Buffer and
+keyword validation, constants, readonly metadata and independent copies stay
+in the Python adapter; no compression code is duplicated. The review used
+CPython 3.13.5's public-domain `_blake2` wrapper and its documented parameter
+ranges. The core reuse and licensing review is in `ziran/crypto/BLAKE2.md`.
+
 # User exception construction
 
 Python class allocation now forwards constructor arguments through the generic
