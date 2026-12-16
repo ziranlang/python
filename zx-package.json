@@ -2,9 +2,10 @@
   "format": 1,
   "name": "ziran/python",
   "license": "BSD-3-Clause",
-  "description": "Python runtime support for intrinsic buffers, built-in streams, JSON strings and exceptions.",
+  "description": "Python runtime support for buffers, streams, JSON strings, exceptions, hash objects and HMAC.",
   "dependencies": {
-    "ziran/bytes": "b4e658d6e06fa9d1b7894d2eb4381944e86257f2"
+    "ziran/bytes": "51a9f78b14c85bcc74dbcebb65acfabca9692662",
+    "ziran/crypto": "832a32f962e147446804d0b8b7b288ef39e4e1b6"
   },
   "entries": {
     "buffers": {
@@ -17,6 +18,14 @@
     },
     "exceptions": {
       "source": "exceptions.c",
+      "kind": "library"
+    },
+    "hashlib": {
+      "source": "hashlib.c",
+      "kind": "library"
+    },
+    "hmac": {
+      "source": "hmac.c",
       "kind": "library"
     },
     "json_strings": {
