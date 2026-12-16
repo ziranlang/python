@@ -51,6 +51,10 @@
     "mimetypes": {
       "source": "mimetypes.c",
       "kind": "library"
+    },
+    "descriptors": {
+      "source": "descriptors.c",
+      "kind": "library"
     }
   },
   "hosts": {
@@ -69,6 +73,7 @@
     "SLICES.md",
     "LICENSE-CPython.txt",
     "mimetypes-source.json",
-    "MIMETYPES.md"
+    "MIMETYPES.md",
+    "DESCRIPTORS.md"
   ]
 }
