@@ -6,7 +6,10 @@
 #include "py_values.h"
 
 static void py_throw_values(zx_value kind, zx_value message) {
-  zxv_throw(zxv_record("kind", kind, "message", message));
+  zx_value args = zxv_array();
+  zxv_set(args, zxv_number(0), message);
+  py_tuple_from_array(args);
+  zxv_throw(zxv_record("kind", kind, "message", message, "args", args));
 }
 
 static void py_throw(const char *kind, const char *message) {

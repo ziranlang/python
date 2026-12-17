@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "py_args.h"
+#include "py_numeric.h"
 
 static char *py_strdup(const char *s) {
   size_t len = strlen(s);
@@ -170,8 +171,7 @@ static zx_value py_type_name(zx_value value) {
     return zxv_string("bool");
   }
   if (zxv_is_number(value)) {
-    double number = zxv_as_number(value);
-    return zxv_string(isfinite(number) && floor(number) == number ? "int" : "float");
+    return zxv_string(!py_is_float(value) ? "int" : "float");
   }
   if (zxv_is_string(value)) {
     return zxv_string("str");
@@ -191,7 +191,7 @@ static zx_value py_type_name(zx_value value) {
 }
 
 static int py_truth(zx_value value) {
-  if (zxv_is_number(value)) {
+  if (py_is_real(value)) {
     return zxv_as_number(value) != 0;
   }
   if (!zxv_truth(value)) {

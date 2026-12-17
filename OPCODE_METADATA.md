@@ -30,3 +30,25 @@ replacement, deletion, reinsertion and shared list references. The six frontend
 examples exercise the typed exports independently. These establish this
 release's data and listed behavior, not arbitrary CPython versions or bytecode
 execution compatibility.
+
+`opcode.c` implements the `_opcode` introspection operations over the same
+release: validity and argument/constant/name/jump/free/local/exception flags,
+stack effects, intrinsic descriptions and binary operation descriptions. The
+stack calculation reuses CPython's generated popped/pushed formulas and
+specialized-opcode exclusions, including pseudo instructions and their jump
+branches. It preserves the release's signed 32-bit operand narrowing. Python's
+argument validation and integer index conversions stay in this adapter.
+
+`generate_opcode.py --source-dir DIR` extracts those formulas and tables from
+the hash-verified upstream C sources listed in `opcode-behavior-source.json`.
+`--check` compares C tokens after formatting. The generated header is PSF-licensed;
+the adapter uses the existing BSD-3-Clause module license. No host provider or
+CPython bytecode executor is added. The reference fixture exercises all opcode
+numbers around the valid range, every public base opcode across operands and
+jump branches, specialized opcode rejection, integer boundaries and fresh
+descriptor lists. Six independent frontend examples call the same C99 entry.
+
+This establishes those introspection operations only. CPython code objects and
+`get_executor` remain unsupported. Specialization statistics are unavailable,
+matching the non-`Py_STATS` reference build. The higher-level `opcode` and `dis`
+modules and arbitrary Python versions are not established by these operations.

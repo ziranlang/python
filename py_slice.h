@@ -7,7 +7,7 @@
 /* Convert each supplied bound once. Keep conversion and exceptions here so
  * the math core works with integers alone. */
 static inline long long py_slice_integer(zx_value value) {
-  if (!zxv_is_number(value)) {
+  if (!zxv_is_number(value) || py_is_float(value)) {
     zx_value conversion = zxv_get(value, zxv_string("__index__"));
     if (zxv_equal(zxv_typeof(conversion), zxv_string("function"))) {
       value = zxv_call0(conversion);
@@ -16,7 +16,7 @@ static inline long long py_slice_integer(zx_value value) {
       return zxv_truth(value) ? 1 : 0;
     }
   }
-  if (!zxv_is_number(value)) {
+  if (!zxv_is_number(value) || py_is_float(value)) {
     py_throw("TypeError",
              "slice indices must be integers or None or have an __index__ method");
   }

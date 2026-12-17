@@ -85,7 +85,9 @@ static void define_exception(Value types, Value name, Value base, Value setup) {
   zx_set(type, "$setup", setup);
   Value parent = zx_truth(base) ? zx_get(types, base) : zx_null();
   zx_set(type, "__base__", parent);
-  if (!py_absent(parent)) {
+  /* This private table is emitted in dependency order: a named base is
+   * already defined, and only BaseException has no base. */
+  if (zx_truth(base)) {
     Value bases = zx_list(parent);
     if (zx_equal(name, "ExceptionGroup")) {
       zx_method(bases, "push", zx_get(types, "Exception"));

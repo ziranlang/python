@@ -68,6 +68,10 @@
     "opcode_metadata": {
       "source": "opcode_metadata.c",
       "kind": "library"
+    },
+    "opcode": {
+      "source": "opcode.c",
+      "kind": "library"
     }
   },
   "hosts": {
@@ -80,7 +84,9 @@
       "py_json_error.h",
       "mimetypes_defaults.h",
       "compat_pickle_data.h",
-      "opcode_metadata_data.h"
+      "opcode_metadata_data.h",
+      "opcode_behavior.h",
+      "py_numeric.h"
     ]
   },
   "assets": [
@@ -94,6 +100,7 @@
     "compat-pickle-source.json",
     "COMPAT_PICKLE.md",
     "opcode-metadata-source.json",
-    "OPCODE_METADATA.md"
+    "OPCODE_METADATA.md",
+    "opcode-behavior-source.json"
   ]
 }

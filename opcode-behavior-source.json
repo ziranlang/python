@@ -1,0 +1,37 @@
+{
+  "version": "CPython 3.13.5",
+  "license": "PSF License Version 2",
+  "sources": [
+    {
+      "path": "Include/internal/pycore_opcode_metadata.h",
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Include/internal/pycore_opcode_metadata.h",
+      "sha256": "e6e99910ea802b2fbbc9ccf9d390a3e8dc6a58363e1053d48ae8783b354e27a2"
+    },
+    {
+      "path": "Include/opcode_ids.h",
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Include/opcode_ids.h",
+      "sha256": "e30e7b48f764be2bf4530a931ea5a120d4d91d1427a31c5979206a98fa672ca1"
+    },
+    {
+      "path": "Python/compile.c",
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Python/compile.c",
+      "sha256": "340f47c4c6267747cdef19e05745db744a25b8419fdc6c23e01d0c2570921de6"
+    },
+    {
+      "path": "Modules/_opcode.c",
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Modules/_opcode.c",
+      "sha256": "5225a9417c8e2cb9d5c64cda89c2017dc31f85bb2e5578d03d9c2dce4794a662"
+    },
+    {
+      "path": "Python/intrinsics.c",
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Python/intrinsics.c",
+      "sha256": "f99dd40886e0abec7f3fb8caa151933959a65cca1ba1ff0249d179abff6886b4"
+    }
+  ],
+  "reuse": "Extend the existing Python release metadata package. Reuse upstream opcode popped/pushed formulas, deoptimization and flags; reuse shared ZX containers, argument and exception helpers. No CPython interpreter or alternate bytecode engine.",
+  "gaps": [
+    "CPython code objects and get_executor are not implemented.",
+    "Specialization statistics are unavailable, matching the reference non-Py_STATS build.",
+    "Bytecodes describe CPython 3.13.5, not ZX images or arbitrary Python releases."
+  ]
+}
