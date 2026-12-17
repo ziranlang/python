@@ -5,12 +5,16 @@
 #include <stddef.h>
 #include "py_values.h"
 
+static void py_throw_values(zx_value kind, zx_value message) {
+  zxv_throw(zxv_record("kind", kind, "message", message));
+}
+
 static void py_throw(const char *kind, const char *message) {
-  zxv_throw(zxv_record("kind", zxv_string(kind), "message", zxv_string(message)));
+  py_throw_values(zxv_string(kind), zxv_string(message));
 }
 
 static void py_throw_val(const char *kind, zx_value message) {
-  zxv_throw(zxv_record("kind", zxv_string(kind), "message", message));
+  py_throw_values(zxv_string(kind), message);
 }
 
 static size_t py_split_args(zx_value args, zx_value *kw_out) {

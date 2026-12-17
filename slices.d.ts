@@ -5,6 +5,7 @@ export interface Slice {
   readonly step: any;
   indices(length: number | boolean | { __index__(): number }): [number, number, number];
 }
+
 export interface SliceConstructor {
   (stop: any): Slice;
   (start: any, stop: any): Slice;

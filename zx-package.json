@@ -2,14 +2,15 @@
   "format": 1,
   "name": "ziran/python",
   "license": "BSD-3-Clause",
-  "description": "Python runtime support for buffers, streams, JSON strings, exceptions, hash objects and HMAC.",
+  "description": "Python adapters for dictionaries, descriptors, buffers, streams, JSON, exceptions and hashing.",
   "dependencies": {
     "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
     "ziran/crypto": "bab3b00472583fbcd6510ad3d6d8fc99790ae0e2",
     "ziran/math": "6f61ff1aa1e54b22f4adefb949b83ec6c343a2f8",
     "ziran/json": "5bc4e9fa72192e856b294677035b1f18ed32f784",
     "ziran/http": "7d1e3e66b3624b826977fb58affa6723a142ae1d",
-    "ziran/text": "a1cb6e02531823ff030290934c80c97f9be887eb"
+    "ziran/text": "a1cb6e02531823ff030290934c80c97f9be887eb",
+    "ziran/records": "4ed7f9af549252066ce5347fd86c93ffb9f137a2"
   },
   "entries": {
     "buffers": {
@@ -55,6 +56,10 @@
     "descriptors": {
       "source": "descriptors.c",
       "kind": "library"
+    },
+    "dictionary": {
+      "source": "dictionary.c",
+      "kind": "library"
     }
   },
   "hosts": {
@@ -74,6 +79,7 @@
     "LICENSE-CPython.txt",
     "mimetypes-source.json",
     "MIMETYPES.md",
-    "DESCRIPTORS.md"
+    "DESCRIPTORS.md",
+    "DICTIONARY.md"
   ]
 }
