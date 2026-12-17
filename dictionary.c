@@ -1,6 +1,9 @@
 #include "../records/keymap.h"
 #include "py_args.h"
 
+/* Internal portable lowering operation; not a host provider or public SDK API. */
+extern Value __zxv_mapping(Value operation, Value payload);
+
 static Value wrap(Value table, Value type, Value repr, Value iterate_fn,
                   Value getitem_fn);
 
@@ -806,8 +809,14 @@ static Value create(Value context, Value args) {
   Value table = km_new(zx_get(args, 0), zxv_bind(key_equal, equality));
   zx_set(table, "equal-context", equality);
   zx_set(table, "viewtypes", zx_get(args, 8));
-  return wrap(table, zx_get(args, 2), zx_get(args, 3), zx_get(args, 6),
-              zx_get(args, 7));
+  Value self =
+      wrap(table, zx_get(args, 2), zx_get(args, 3), zx_get(args, 6), zx_get(args, 7));
+  Value keys = zx_list(zx("$dictionary"), zx("$native"), zx("$native_entries"),
+                       zx("$sync_native"), zx("get"), zx("__setitem__"), zx("$syncing"),
+                       zx("hash"));
+  return __zxv_mapping(zx(2), zx_list(self, table, zx_undefined(), zx_undefined(),
+                                      zx_get(self, "get"), zx_get(self, "__setitem__"),
+                                      zx_undefined(), keys));
 }
 
 static Value adopt(Value context, Value args) {
@@ -819,7 +828,9 @@ static Value adopt(Value context, Value args) {
    * Every observation still scans the mirror, including foreign writes. */
   zx_set(self, "$sync_native", zxv_bind(sync_native, self));
   table_of(self);
-  return self;
+  return __zxv_mapping(zx(4), zx_list(self, zx_get(self, "$native"),
+                                      zx_get(self, "$native_entries"),
+                                      zx_get(self, "$sync_native")));
 }
 
 /* Expose a Python dictionary through the existing generic Map boundary without
@@ -845,10 +856,33 @@ static Value mapping(Value context, Value args) {
   zx_set(self, "$native", native);
   zx_set(self, "$native_entries", seen);
   zx_set(self, "$sync_native", zxv_bind(sync_native, self));
+  zx_set(self, "$syncing", zx_bool(0));
+  __zxv_mapping(zx(4), zx_list(self, native, seen, zx_get(self, "$sync_native")));
   return native;
 }
 
+static Value primitive_hash(Value context, Value args) {
+  (void)context;
+  return __zxv_mapping(zx(0), zx_list(zx_get(args, 0)));
+}
+
+static Value primitive_equal(Value context, Value args) {
+  (void)context;
+  return __zxv_mapping(zx(1), zx_list(zx_get(args, 0)));
+}
+
+static Value dispatch(Value context, Value args) {
+  (void)context;
+  return __zxv_mapping(zx(3), zx_list(zx_get(args, 0), zx_get(args, 1)));
+}
+
 static void zx_module_init(void) {
+  zxv_export("primitiveHash", zxv_bind(primitive_hash, zx_null()),
+             "(fallback:(key:any)=>any)=>(key:any)=>any");
+  zxv_export("primitiveEqual", zxv_bind(primitive_equal, zx_null()),
+             "(fallback:(left:any,right:any)=>boolean)=>(left:any,right:any)=>boolean");
+  zxv_export("dispatch", zxv_bind(dispatch, zx_null()),
+             "(fallback:(...args:any[])=>any,write:boolean)=>(...args:any[])=>any");
   zxv_export("mapping", zxv_bind(mapping, zx_null()), "(dictionary:any)=>Map<any,any>");
   zxv_export("adopt", zxv_bind(adopt, zx_null()),
              "(dictionary:any,mapping:Map<any,any>)=>any");
