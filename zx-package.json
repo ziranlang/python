@@ -7,9 +7,9 @@
     "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
     "ziran/crypto": "bab3b00472583fbcd6510ad3d6d8fc99790ae0e2",
     "ziran/math": "e6407b0c7b35a7f50b226f1ff4cc4221b8a7d4c5",
-    "ziran/json": "5bc4e9fa72192e856b294677035b1f18ed32f784",
-    "ziran/http": "7d1e3e66b3624b826977fb58affa6723a142ae1d",
-    "ziran/text": "a1cb6e02531823ff030290934c80c97f9be887eb",
+    "ziran/json": "45aaf24e8b971d2947ad9e93923dbc17542862cb",
+    "ziran/http": "c54ab34f033a3c8ee767a3663aa56d88497771df",
+    "ziran/text": "f7aa819419c212d5e235534a2f1b7d4563c72bff",
     "ziran/records": "4ed7f9af549252066ce5347fd86c93ffb9f137a2"
   },
   "entries": {
