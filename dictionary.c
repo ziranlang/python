@@ -129,7 +129,7 @@ static Value table_of(Value self) {
     return table;
   }
   zx_set(self, "$syncing", zx_bool(1));
-  Value result = zxv_protect(zxv_bind(sync_native, self));
+  Value result = zxv_protect(zx_get(self, "$sync_native"));
   zx_set(self, "$syncing", zx_bool(0));
   if (!zx_truth(zx_get(result, 0))) {
     zxv_throw(zx_get(result, 1));
@@ -815,6 +815,9 @@ static Value adopt(Value context, Value args) {
   Value self = zx_get(args, 0);
   zx_set(self, "$native", zx_get(args, 1));
   zx_set(self, "$native_entries", zxv_new_map(zx_array()));
+  /* Retain the protected callback like the adapter's other bound methods.
+   * Every observation still scans the mirror, including foreign writes. */
+  zx_set(self, "$sync_native", zxv_bind(sync_native, self));
   table_of(self);
   return self;
 }
@@ -841,6 +844,7 @@ static Value mapping(Value context, Value args) {
   }
   zx_set(self, "$native", native);
   zx_set(self, "$native_entries", seen);
+  zx_set(self, "$sync_native", zxv_bind(sync_native, self));
   return native;
 }
 

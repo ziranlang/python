@@ -15,6 +15,12 @@ keys; they do not recompute insertion hashes for known entries. Changes made
 entirely between observations, such as foreign deletion and reinsertion of the
 same key, cannot reproduce every Python iterator mutation diagnostic.
 
+Each adapter connected to a generic Map retains its protected synchronization
+callback, just as it retains its other bound methods. Observations still scan
+the native mirror and preserve foreign writes, callback order and exception
+recovery. Retaining the callback avoids constructing another bound function on
+every read or write; it does not remove the mirror scan.
+
 The frontend routes dictionary literals, comprehensions, indexed reads and
 writes, membership, deletion, saved methods, unions and mapping patterns through
 this adapter. Its sequence read/write guards run only after Map dispatch. A
