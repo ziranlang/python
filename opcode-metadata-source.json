@@ -1,0 +1,22 @@
+{
+  "version": "CPython 3.13.5",
+  "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Lib/_opcode_metadata.py",
+  "sha256": "9a27d5830732442110b5945ddac1668db17abb51c44882ba9d4a8536bcc0ea1c",
+  "license": "PSF License Version 2",
+  "license_url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/LICENSE",
+  "license_sha256": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb",
+  "exports": [
+    "_specializations",
+    "_specialized_opmap",
+    "opmap",
+    "HAVE_ARGUMENT",
+    "MIN_INSTRUMENTED_OPCODE"
+  ],
+  "table_counts": {
+    "_specializations": 15,
+    "_specialized_opmap": 74,
+    "opmap": 150
+  },
+  "reuse": "Extend existing modules/python entry. Reuse shared ZX Map/array containers; generated data only, no host I/O or new package.",
+  "generator": "generate_metadata.py"
+}

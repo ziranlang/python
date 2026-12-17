@@ -1,0 +1,19 @@
+{
+  "version": "CPython 3.13.5",
+  "url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/Lib/_compat_pickle.py",
+  "sha256": "028d2d9845d7acac2e1ceb565aacaee64e3f8019fba96174d65eff1609b50cd0",
+  "license": "PSF License Version 2",
+  "counts": {
+    "IMPORT_MAPPING": 54,
+    "REVERSE_IMPORT_MAPPING": 46,
+    "NAME_MAPPING": 88,
+    "REVERSE_NAME_MAPPING": 112,
+    "PYTHON2_EXCEPTIONS": 47,
+    "MULTIPROCESSING_EXCEPTIONS": 4,
+    "PYTHON3_OSERROR_EXCEPTIONS": 14,
+    "PYTHON3_IMPORTERROR_EXCEPTIONS": 1
+  },
+  "generator": "generate_metadata.py",
+  "license_url": "https://raw.githubusercontent.com/python/cpython/v3.13.5/LICENSE",
+  "license_sha256": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb"
+}

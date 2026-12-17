@@ -2,7 +2,7 @@
   "format": 1,
   "name": "ziran/python",
   "license": "BSD-3-Clause",
-  "description": "Python adapters for dictionaries, descriptors, buffers, streams, JSON, exceptions and hashing.",
+  "description": "Python adapters for dictionaries, descriptors, buffers, streams, JSON, exceptions, hashing and release-pinned CPython metadata.",
   "dependencies": {
     "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
     "ziran/crypto": "bab3b00472583fbcd6510ad3d6d8fc99790ae0e2",
@@ -60,6 +60,14 @@
     "dictionary": {
       "source": "dictionary.c",
       "kind": "library"
+    },
+    "compat_pickle": {
+      "source": "compat_pickle.c",
+      "kind": "library"
+    },
+    "opcode_metadata": {
+      "source": "opcode_metadata.c",
+      "kind": "library"
     }
   },
   "hosts": {
@@ -70,7 +78,9 @@
       "py_slice.h",
       "py_values.h",
       "py_json_error.h",
-      "mimetypes_defaults.h"
+      "mimetypes_defaults.h",
+      "compat_pickle_data.h",
+      "opcode_metadata_data.h"
     ]
   },
   "assets": [
@@ -80,6 +90,10 @@
     "mimetypes-source.json",
     "MIMETYPES.md",
     "DESCRIPTORS.md",
-    "DICTIONARY.md"
+    "DICTIONARY.md",
+    "compat-pickle-source.json",
+    "COMPAT_PICKLE.md",
+    "opcode-metadata-source.json",
+    "OPCODE_METADATA.md"
   ]
 }
