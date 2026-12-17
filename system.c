@@ -1,0 +1,20 @@
+#include "py_common.h"
+#include <ziran_value.h>
+
+static zx_value write_error(zx_value text) {
+  text = zxv_to_string(text);
+  char *bytes = py_cstr(text, NULL);
+  fputs(bytes, stderr);
+  free(bytes);
+  return zxv_number(zxv_length(text));
+}
+
+static zx_value leave(zx_value status) {
+  exit((int)zxv_as_number(status));
+  return zxv_null();
+}
+
+static void zx_module_init(void) {
+  zxv_export("write_error", zxv_callback(write_error), "(text: string) => number");
+  zxv_export("exit", zxv_callback(leave), "(status: number) => never");
+}
