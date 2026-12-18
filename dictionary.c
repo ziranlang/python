@@ -877,18 +877,11 @@ static Value dispatch(Value context, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("primitiveHash", zxv_bind(primitive_hash, zx_null()),
-             "(fallback:(key:any)=>any)=>(key:any)=>any");
-  zxv_export("primitiveEqual", zxv_bind(primitive_equal, zx_null()),
-             "(fallback:(left:any,right:any)=>boolean)=>(left:any,right:any)=>boolean");
-  zxv_export("dispatch", zxv_bind(dispatch, zx_null()),
-             "(fallback:(...args:any[])=>any,write:boolean)=>(...args:any[])=>any");
-  zxv_export("mapping", zxv_bind(mapping, zx_null()), "(dictionary:any)=>Map<any,any>");
-  zxv_export("adopt", zxv_bind(adopt, zx_null()),
-             "(dictionary:any,mapping:Map<any,any>)=>any");
+  zxv_export("primitiveHash", zxv_bind(primitive_hash, zx_null()));
+  zxv_export("primitiveEqual", zxv_bind(primitive_equal, zx_null()));
+  zxv_export("dispatch", zxv_bind(dispatch, zx_null()));
+  zxv_export("mapping", zxv_bind(mapping, zx_null()));
+  zxv_export("adopt", zxv_bind(adopt, zx_null()));
   zxv_export(
-      "create", zxv_bind(create, zx_null()),
-      "(hash:(key:any)=>any,equal:(stored:any,key:any)=>boolean,type:any,repr:(value:"
-      "any)=>string,truth:(value:any)=>boolean,notimplemented:any,iterate:(source:any)="
-      ">any,getitem:(source:any,key:any)=>any,viewtypes?:any)=>any");
+      "create", zxv_bind(create, zx_null()));
 }

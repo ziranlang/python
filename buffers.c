@@ -206,6 +206,6 @@ static Value make_array(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("bytearray", zxv_bind(make_array, zx_null()), "(source?: any) => any");
-  zxv_export("memoryview", zxv_bind(make_view, zx_null()), "(source: any) => any");
+  zxv_export("bytearray", zxv_bind(make_array, zx_null()));
+  zxv_export("memoryview", zxv_bind(make_view, zx_null()));
 }

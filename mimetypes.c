@@ -578,43 +578,19 @@ static void zx_module_init(void) {
   zx_set(ctor, "__name__", "MimeTypes");
   module = zx_props("inited", zx_bool(0), "knownfiles", paths, "MimeTypes", ctor);
   current = zx_null();
-  zxv_type_source(
-      "export type MimePath = string | Uint8Array | { __fspath__(): string "
-      "| Uint8Array };",
-      "export type MimeGuess = [string | null, string | null];",
-      "export type MimeFileOptions = { $keywords: { strict?: boolean } };",
-      "export interface MimeTypesDB { types_map: "
-      "[Map<string,string>,Map<string,string>]; "
-      "types_map_inv: [Map<string,string[]>, Map<string,string[]>]; "
-      "encodings_map: Map<string,string>; suffix_map: Map<string,string>; "
-      "add_type(type: string, ext: string, strict?: boolean): null; "
-      "guess_type(url: MimePath, strict?: boolean): MimeGuess; "
-      "guess_file_type(path: MimePath, options?: MimeFileOptions): MimeGuess; "
-      "guess_all_extensions(type: string, strict?: boolean): string[]; "
-      "guess_extension(type: string, strict?: boolean): string | null; "
-      "read(filename: MimePath, strict?: boolean): null; "
-      "readfp(fp: {readline(): string}, strict?: boolean): null; "
-      "read_windows_registry(strict?: boolean): null; }");
-  zxv_export("_attach", zxv_callback(attach), "(library: object) => null");
-  zxv_export("MimeTypes", ctor,
-             "(filenames?: MimePath[], strict?: boolean) => MimeTypesDB");
-  zxv_export("knownfiles", paths, "string[]");
-  zxv_export("inited", zx_bool(0), "boolean");
-  zxv_export("types_map", zx_get(defaults, "types_map"), "Map<string, string>");
-  zxv_export("common_types", zx_get(defaults, "common_types"), "Map<string, string>");
-  zxv_export("suffix_map", zx_get(defaults, "suffix_map"), "Map<string, string>");
-  zxv_export("encodings_map", zx_get(defaults, "encodings_map"), "Map<string, string>");
-  zxv_export("init", zxv_bind(init, zx_null()), "(files?: MimePath[] | null) => null");
-  zxv_export("add_type", zxv_bind(add_type, zx_null()),
-             "(type: string, ext: string, strict?: boolean) => null");
-  zxv_export("guess_type", zxv_bind(guess_type, zx_null()),
-             "(url: MimePath, strict?: boolean) => MimeGuess");
-  zxv_export("guess_file_type", zxv_bind(guess_file_type, zx_null()),
-             "(path: MimePath, options?: MimeFileOptions) => MimeGuess");
-  zxv_export("guess_all_extensions", zxv_bind(all_extensions, zx_null()),
-             "(type: string, strict?: boolean) => string[]");
-  zxv_export("guess_extension", zxv_bind(first_extension, zx_null()),
-             "(type: string, strict?: boolean) => string | null");
-  zxv_export("read_mime_types", zxv_bind(read_mime_types, zx_null()),
-             "(file: MimePath) => Map<string,string> | null");
+  zxv_export("_attach", zxv_callback(attach));
+  zxv_export("MimeTypes", ctor);
+  zxv_export("knownfiles", paths);
+  zxv_export("inited", zx_bool(0));
+  zxv_export("types_map", zx_get(defaults, "types_map"));
+  zxv_export("common_types", zx_get(defaults, "common_types"));
+  zxv_export("suffix_map", zx_get(defaults, "suffix_map"));
+  zxv_export("encodings_map", zx_get(defaults, "encodings_map"));
+  zxv_export("init", zxv_bind(init, zx_null()));
+  zxv_export("add_type", zxv_bind(add_type, zx_null()));
+  zxv_export("guess_type", zxv_bind(guess_type, zx_null()));
+  zxv_export("guess_file_type", zxv_bind(guess_file_type, zx_null()));
+  zxv_export("guess_all_extensions", zxv_bind(all_extensions, zx_null()));
+  zxv_export("guess_extension", zxv_bind(first_extension, zx_null()));
+  zxv_export("read_mime_types", zxv_bind(read_mime_types, zx_null()));
 }

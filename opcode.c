@@ -148,19 +148,17 @@ static Value stats(Value self, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("has_arg", zxv_bind(classify, zx(1)), "(opcode: number) => boolean");
-  zxv_export("has_const", zxv_bind(classify, zx(2)), "(opcode: number) => boolean");
-  zxv_export("has_name", zxv_bind(classify, zx(4)), "(opcode: number) => boolean");
-  zxv_export("has_jump", zxv_bind(classify, zx(8)), "(opcode: number) => boolean");
-  zxv_export("has_free", zxv_bind(classify, zx(16)), "(opcode: number) => boolean");
-  zxv_export("has_local", zxv_bind(classify, zx(32)), "(opcode: number) => boolean");
-  zxv_export("has_exc", zxv_bind(classify, zx(64)), "(opcode: number) => boolean");
-  zxv_export("is_valid", zxv_bind(classify, zx(128)), "(opcode: number) => boolean");
-  zxv_export("stack_effect", zxv_bind(effect, zx_null()),
-             "(opcode: number, oparg?: number | null, keywords?: { $keywords: { jump?: "
-             "boolean | null } }) => number");
-  zxv_export("get_intrinsic1_descs", zxv_bind(descriptions, zx(1)), "() => string[]");
-  zxv_export("get_intrinsic2_descs", zxv_bind(descriptions, zx(2)), "() => string[]");
-  zxv_export("get_nb_ops", zxv_bind(nb_ops, zx_null()), "() => [string, string][]");
-  zxv_export("get_specialization_stats", zxv_bind(stats, zx_null()), "() => null");
+  zxv_export("has_arg", zxv_bind(classify, zx(1)));
+  zxv_export("has_const", zxv_bind(classify, zx(2)));
+  zxv_export("has_name", zxv_bind(classify, zx(4)));
+  zxv_export("has_jump", zxv_bind(classify, zx(8)));
+  zxv_export("has_free", zxv_bind(classify, zx(16)));
+  zxv_export("has_local", zxv_bind(classify, zx(32)));
+  zxv_export("has_exc", zxv_bind(classify, zx(64)));
+  zxv_export("is_valid", zxv_bind(classify, zx(128)));
+  zxv_export("stack_effect", zxv_bind(effect, zx_null()));
+  zxv_export("get_intrinsic1_descs", zxv_bind(descriptions, zx(1)));
+  zxv_export("get_intrinsic2_descs", zxv_bind(descriptions, zx(2)));
+  zxv_export("get_nb_ops", zxv_bind(nb_ops, zx_null()));
+  zxv_export("get_specialization_stats", zxv_bind(stats, zx_null()));
 }

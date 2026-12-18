@@ -256,5 +256,5 @@ static void zx_module_init(void) {
                             zxv_bind(json_error, zx_null()));
   zxv_define_property(registry, zx("types"),
                       zx_props("get", zxv_bind(exception_types, cache)));
-  zxv_export("registry", registry, "Record<string, any>");
+  zxv_export("registry", registry);
 }

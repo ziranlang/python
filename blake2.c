@@ -319,18 +319,14 @@ static Value constructor(unsigned kind) {
 }
 
 static void zx_module_init(void) {
-  zxv_type_source("export interface Blake2Hash { readonly name: string; readonly "
-                  "digest_size: number; readonly block_size: number; "
-                  "update(data: Uint8Array): void; copy(): Blake2Hash; "
-                  "digest(): Uint8Array; hexdigest(): string; }");
-  zxv_export("blake2b", constructor(0), "(data?: Uint8Array) => Blake2Hash");
-  zxv_export("blake2s", constructor(1), "(data?: Uint8Array) => Blake2Hash");
-  zxv_export("BLAKE2B_SALT_SIZE", zxv_number(16), "number");
-  zxv_export("BLAKE2B_PERSON_SIZE", zxv_number(16), "number");
-  zxv_export("BLAKE2B_MAX_KEY_SIZE", zxv_number(64), "number");
-  zxv_export("BLAKE2B_MAX_DIGEST_SIZE", zxv_number(64), "number");
-  zxv_export("BLAKE2S_SALT_SIZE", zxv_number(8), "number");
-  zxv_export("BLAKE2S_PERSON_SIZE", zxv_number(8), "number");
-  zxv_export("BLAKE2S_MAX_KEY_SIZE", zxv_number(32), "number");
-  zxv_export("BLAKE2S_MAX_DIGEST_SIZE", zxv_number(32), "number");
+  zxv_export("blake2b", constructor(0));
+  zxv_export("blake2s", constructor(1));
+  zxv_export("BLAKE2B_SALT_SIZE", zxv_number(16));
+  zxv_export("BLAKE2B_PERSON_SIZE", zxv_number(16));
+  zxv_export("BLAKE2B_MAX_KEY_SIZE", zxv_number(64));
+  zxv_export("BLAKE2B_MAX_DIGEST_SIZE", zxv_number(64));
+  zxv_export("BLAKE2S_SALT_SIZE", zxv_number(8));
+  zxv_export("BLAKE2S_PERSON_SIZE", zxv_number(8));
+  zxv_export("BLAKE2S_MAX_KEY_SIZE", zxv_number(32));
+  zxv_export("BLAKE2S_MAX_DIGEST_SIZE", zxv_number(32));
 }

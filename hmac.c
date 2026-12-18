@@ -162,10 +162,6 @@ static Value no_mac(Value ctx, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_type_source(
-      "export interface MacState { readonly name: string; readonly digest_size: "
-      "number; readonly block_size: number; update(data: Uint8Array): void; digest(): "
-      "Uint8Array; hexdigest(): string; copy(): MacState; }");
   Value spec = zx_object(), type = zxv_bind(create_mac, spec);
   zx_set(type, "__name__", "HMAC");
   zx_set(type, "blocksize", 64);
@@ -174,26 +170,19 @@ static void zx_module_init(void) {
   Value low = zxv_bind(no_mac, zx_null());
   zx_set(low, "__name__", "HMAC");
   zx_set(low, "__module__", "_hashlib");
-  zxv_export("create", zxv_bind(create_mac, spec),
-             "(key: Uint8Array, msg?: Uint8Array, digestmod?: string | (() => any)) => "
-             "MacState");
-  zxv_export("HMAC", type,
-             "(key: Uint8Array, msg?: Uint8Array, digestmod?: string | (() => any)) => "
-             "MacState");
+  zxv_export("create", zxv_bind(create_mac, spec));
+  zxv_export("HMAC", type);
   zxv_export(
-      "digest", zxv_bind(create_mac, zx_props("once", 1)),
-      "(key: Uint8Array, msg: Uint8Array, digest: string | (() => any)) => Uint8Array");
-  zxv_export("compare_digest", zxv_bind(compare_digest, zx_null()),
-             "(a: string | Uint8Array, b: string | Uint8Array) => boolean");
+      "digest", zxv_bind(create_mac, zx_props("once", 1)));
+  zxv_export("compare_digest", zxv_bind(compare_digest, zx_null()));
   Value outer = zxv_new_bytes(zx(256)), inner = zxv_new_bytes(zx(256));
   for (unsigned i = 0; i < 256; i++) {
     zx_set(outer, i, i ^ 0x5c);
     zx_set(inner, i, i ^ 0x36);
   }
-  zxv_export("trans_5C", outer, "Uint8Array");
-  zxv_export("trans_36", inner, "Uint8Array");
-  zxv_export("digest_size", zx_null(), "null");
-  zxv_export("_HMAC", low, "any");
-  zxv_export("_hmac_new", zxv_bind(create_mac, zx_props("type", low)),
-             "(key: Uint8Array, msg: Uint8Array, digestmod: string) => MacState");
+  zxv_export("trans_5C", outer);
+  zxv_export("trans_36", inner);
+  zxv_export("digest_size", zx_null());
+  zxv_export("_HMAC", low);
+  zxv_export("_hmac_new", zxv_bind(create_mac, zx_props("type", low)));
 }

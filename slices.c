@@ -21,11 +21,5 @@ static Value slice_ctor(Value context, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_type_source("export interface Slice { readonly start: any; readonly stop: any; "
-                  "readonly step: any; indices(length: number | boolean | "
-                  "{ __index__(): number }): [number, number, number]; } "
-                  "export interface SliceConstructor { (stop: any): Slice; "
-                  "(start: any, stop: any): Slice; "
-                  "(start: any, stop: any, step: any): Slice; }");
-  zxv_export("slice", zxv_bind(slice_ctor, zx_null()), "SliceConstructor");
+  zxv_export("slice", zxv_bind(slice_ctor, zx_null()));
 }

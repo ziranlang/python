@@ -75,5 +75,5 @@ static zx_value repr(zx_value value) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("repr", zxv_callback(repr), "(value: number) => string");
+  zxv_export("repr", zxv_callback(repr));
 }

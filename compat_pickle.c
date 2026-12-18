@@ -27,34 +27,26 @@ static Value mapping(const void *data, size_t count, size_t fields) {
 
 static void zx_module_init(void) {
   zxv_export("IMPORT_MAPPING",
-             mapping(import_mapping, sizeof import_mapping / sizeof *import_mapping, 2),
-             "Map<string,string>");
+             mapping(import_mapping, sizeof import_mapping / sizeof *import_mapping, 2));
   zxv_export("REVERSE_IMPORT_MAPPING",
              mapping(reverse_import_mapping,
-                     sizeof reverse_import_mapping / sizeof *reverse_import_mapping, 2),
-             "Map<string,string>");
+                     sizeof reverse_import_mapping / sizeof *reverse_import_mapping, 2));
   zxv_export("NAME_MAPPING",
-             mapping(name_mapping, sizeof name_mapping / sizeof *name_mapping, 4),
-             "Map<[string,string], [string,string]>");
+             mapping(name_mapping, sizeof name_mapping / sizeof *name_mapping, 4));
   zxv_export("REVERSE_NAME_MAPPING",
              mapping(reverse_name_mapping,
-                     sizeof reverse_name_mapping / sizeof *reverse_name_mapping, 4),
-             "Map<[string,string], [string,string]>");
+                     sizeof reverse_name_mapping / sizeof *reverse_name_mapping, 4));
   zxv_export(
       "PYTHON2_EXCEPTIONS",
-      tuple(python2_exceptions, sizeof python2_exceptions / sizeof *python2_exceptions),
-      "readonly string[]");
+      tuple(python2_exceptions, sizeof python2_exceptions / sizeof *python2_exceptions));
   zxv_export("MULTIPROCESSING_EXCEPTIONS",
              tuple(multiprocessing_exceptions, sizeof multiprocessing_exceptions /
-                                                   sizeof *multiprocessing_exceptions),
-             "readonly string[]");
+                                                   sizeof *multiprocessing_exceptions));
   zxv_export("PYTHON3_OSERROR_EXCEPTIONS",
              tuple(python3_oserror_exceptions, sizeof python3_oserror_exceptions /
-                                                   sizeof *python3_oserror_exceptions),
-             "readonly string[]");
+                                                   sizeof *python3_oserror_exceptions));
   zxv_export(
       "PYTHON3_IMPORTERROR_EXCEPTIONS",
       tuple(python3_importerror_exceptions, sizeof python3_importerror_exceptions /
-                                                sizeof *python3_importerror_exceptions),
-      "readonly string[]");
+                                                sizeof *python3_importerror_exceptions));
 }

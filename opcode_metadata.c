@@ -33,13 +33,11 @@ static Value specialization_map(void) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("_specializations", specialization_map(), "Map<string, string[]>");
+  zxv_export("_specializations", specialization_map());
   zxv_export("_specialized_opmap",
              opcode_map(specialized_opmap,
-                        sizeof specialized_opmap / sizeof *specialized_opmap),
-             "Map<string, number>");
-  zxv_export("opmap", opcode_map(opmap, sizeof opmap / sizeof *opmap),
-             "Map<string, number>");
-  zxv_export("HAVE_ARGUMENT", zx(OPCODE_HAVE_ARGUMENT), "number");
-  zxv_export("MIN_INSTRUMENTED_OPCODE", zx(OPCODE_MIN_INSTRUMENTED), "number");
+                        sizeof specialized_opmap / sizeof *specialized_opmap));
+  zxv_export("opmap", opcode_map(opmap, sizeof opmap / sizeof *opmap));
+  zxv_export("HAVE_ARGUMENT", zx(OPCODE_HAVE_ARGUMENT));
+  zxv_export("MIN_INSTRUMENTED_OPCODE", zx(OPCODE_MIN_INSTRUMENTED));
 }

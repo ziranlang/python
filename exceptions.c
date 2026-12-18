@@ -3,7 +3,6 @@
 
 static void zx_module_init(void) {
   Value registry = zx_import("./exception_registry.c", "registry");
-  zxv_export("types", zx_get(registry, "types"), "Record<string, any>");
-  zxv_export("matches", zx_get(registry, "matches"),
-             "(error: any, type: any) => boolean");
+  zxv_export("types", zx_get(registry, "types"));
+  zxv_export("matches", zx_get(registry, "matches"));
 }

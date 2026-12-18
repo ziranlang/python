@@ -298,10 +298,6 @@ static Value constructor(Value type, unsigned i, Value module, Value name) {
 }
 
 static void zx_module_init(void) {
-  zxv_type_source(
-      "export interface HashState { readonly name: string; readonly digest_size: "
-      "number; readonly block_size: number; update(data: Uint8Array): void; digest(): "
-      "Uint8Array; hexdigest(): string; copy(): HashState; }");
   Value type = opaque("_hashlib", "HASH"), ctx = zx_object(),
         error = zxv_bind(unsupported, ctx);
   zx_set(ctx, "class", error);
@@ -332,23 +328,18 @@ static void zx_module_init(void) {
     zx_set(m, classes[i], cls);
     zx_set(m, name, constructor(cls, i, zxv_string(label), name));
   }
-  zxv_export("create", create, "(name: string, data?: Uint8Array) => HashState");
-  zxv_export("file_digest", zxv_bind(file_digest, create),
-             "(file: any, digest: string | (() => HashState)) => HashState");
-  zxv_export("algorithms_available", zxv_new_set(algorithms), "Set<string>");
-  zxv_export("algorithms_guaranteed", zxv_new_set(algorithms), "Set<string>");
-  zxv_export("md5", zx_get(low, "openssl_md5"), "(data?: Uint8Array) => HashState");
-  zxv_export("sha1", zx_get(low, "openssl_sha1"), "(data?: Uint8Array) => HashState");
-  zxv_export("sha224", zx_get(low, "openssl_sha224"),
-             "(data?: Uint8Array) => HashState");
-  zxv_export("sha256", zx_get(low, "openssl_sha256"),
-             "(data?: Uint8Array) => HashState");
-  zxv_export("sha384", zx_get(low, "openssl_sha384"),
-             "(data?: Uint8Array) => HashState");
-  zxv_export("sha512", zx_get(low, "openssl_sha512"),
-             "(data?: Uint8Array) => HashState");
-  zxv_export("_hashlib", low, "Record<string, any>");
-  zxv_export("_md5", md5, "Record<string, any>");
-  zxv_export("_sha1", sha1, "Record<string, any>");
-  zxv_export("_sha2", sha2, "Record<string, any>");
+  zxv_export("create", create);
+  zxv_export("file_digest", zxv_bind(file_digest, create));
+  zxv_export("algorithms_available", zxv_new_set(algorithms));
+  zxv_export("algorithms_guaranteed", zxv_new_set(algorithms));
+  zxv_export("md5", zx_get(low, "openssl_md5"));
+  zxv_export("sha1", zx_get(low, "openssl_sha1"));
+  zxv_export("sha224", zx_get(low, "openssl_sha224"));
+  zxv_export("sha256", zx_get(low, "openssl_sha256"));
+  zxv_export("sha384", zx_get(low, "openssl_sha384"));
+  zxv_export("sha512", zx_get(low, "openssl_sha512"));
+  zxv_export("_hashlib", low);
+  zxv_export("_md5", md5);
+  zxv_export("_sha1", sha1);
+  zxv_export("_sha2", sha2);
 }

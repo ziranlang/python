@@ -76,8 +76,7 @@ static Value method_ctor(Value kind, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("property", zxv_bind(property_ctor, zx_null()), "(...args:any[])=>any");
-  zxv_export("staticmethod", zxv_bind(method_ctor, zx("static")),
-             "(function_:any)=>any");
-  zxv_export("classmethod", zxv_bind(method_ctor, zx("class")), "(function_:any)=>any");
+  zxv_export("property", zxv_bind(property_ctor, zx_null()));
+  zxv_export("staticmethod", zxv_bind(method_ctor, zx("static")));
+  zxv_export("classmethod", zxv_bind(method_ctor, zx("class")));
 }

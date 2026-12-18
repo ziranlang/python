@@ -15,6 +15,6 @@ static zx_value leave(zx_value status) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("write_error", zxv_callback(write_error), "(text: string) => number");
-  zxv_export("exit", zxv_callback(leave), "(status: number) => never");
+  zxv_export("write_error", zxv_callback(write_error));
+  zxv_export("exit", zxv_callback(leave));
 }

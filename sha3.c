@@ -183,15 +183,10 @@ static Value constructor(unsigned kind) {
 }
 
 static void zx_module_init(void) {
-  zxv_type_source(
-      "export interface Sha3Hash { readonly name: string; readonly "
-      "digest_size: number; readonly block_size: number; "
-      "update(data: Uint8Array): void; copy(): Sha3Hash; "
-      "digest(length?: number): Uint8Array; hexdigest(length?: number): string; }");
-  zxv_export("sha3_224", constructor(0), "(data?: Uint8Array) => Sha3Hash");
-  zxv_export("sha3_256", constructor(1), "(data?: Uint8Array) => Sha3Hash");
-  zxv_export("sha3_384", constructor(2), "(data?: Uint8Array) => Sha3Hash");
-  zxv_export("sha3_512", constructor(3), "(data?: Uint8Array) => Sha3Hash");
-  zxv_export("shake_128", constructor(4), "(data?: Uint8Array) => Sha3Hash");
-  zxv_export("shake_256", constructor(5), "(data?: Uint8Array) => Sha3Hash");
+  zxv_export("sha3_224", constructor(0));
+  zxv_export("sha3_256", constructor(1));
+  zxv_export("sha3_384", constructor(2));
+  zxv_export("sha3_512", constructor(3));
+  zxv_export("shake_128", constructor(4));
+  zxv_export("shake_256", constructor(5));
 }

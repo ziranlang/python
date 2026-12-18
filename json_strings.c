@@ -147,10 +147,7 @@ static Value scan(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("encode_basestring", zxv_bind(encode, zx_bool(0)),
-             "(text: string) => string");
-  zxv_export("encode_basestring_ascii", zxv_bind(encode, zx_bool(1)),
-             "(text: string) => string");
-  zxv_export("scanstring", zxv_bind(scan, zx_null()),
-             "(text: string, end: number, strict?: any) => [string, number]");
+  zxv_export("encode_basestring", zxv_bind(encode, zx_bool(0)));
+  zxv_export("encode_basestring_ascii", zxv_bind(encode, zx_bool(1)));
+  zxv_export("scanstring", zxv_bind(scan, zx_null()));
 }

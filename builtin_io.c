@@ -527,10 +527,8 @@ static Value open_file(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("_filesystem", zxv_bind(filesystem, zx_null()),
-             "(operation: string, ...args: any[]) => any");
-  zxv_export("input", zxv_bind(input_line, zx_null()), "(prompt?: string) => string");
+  zxv_export("_filesystem", zxv_bind(filesystem, zx_null()));
+  zxv_export("input", zxv_bind(input_line, zx_null()));
   zxv_export(
-      "open", zxv_bind(open_file, zx_null()),
-      "(file: string, mode?: string, buffering?: number, encoding?: string) => any");
+      "open", zxv_bind(open_file, zx_null()));
 }
