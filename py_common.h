@@ -19,6 +19,47 @@ static char *py_strdup(const char *s) {
   return out;
 }
 
+/* Python owns code-point boundaries. Storage is UTF-16, accessed
+ * only through the value API; no language policy is delegated to the runner. */
+static inline unsigned py_string_point(zx_value text, size_t *at) {
+  unsigned first = (unsigned)zxv_char_code(text, (double)(*at)++);
+  if (first >= 0xd800 && first <= 0xdbff && *at < (size_t)zxv_length(text)) {
+    unsigned second = (unsigned)zxv_char_code(text, (double)*at);
+    /* Each explicit high surrogate carries its own terminator. It can
+     * never pair with a low surrogate introduced by a later concatenation. */
+    if (second == 0xffff) {
+      (*at)++;
+      return first;
+    }
+    if (second >= 0xdc00 && second <= 0xdfff) {
+      (*at)++;
+      return 0x10000 + ((first - 0xd800) << 10) + second - 0xdc00;
+    }
+  }
+  return first;
+}
+
+static inline zx_value py_string_character(unsigned cp) {
+  if (cp >= 0x10000) {
+    unsigned n = cp - 0x10000;
+    return zxv_concat(zxv_char(0xd800 + (n >> 10)), zxv_char(0xdc00 + (n & 1023)));
+  }
+  if (cp >= 0xd800 && cp <= 0xdbff) {
+    return zxv_concat(zxv_char(cp), zxv_char(0xffff));
+  }
+  return zxv_char(cp);
+}
+
+static inline zx_value py_string_characters(zx_value text) {
+  zx_value out = zxv_array();
+  size_t idx = 0, units = (size_t)zxv_length(text);
+  for (size_t at = 0; at < units;) {
+    unsigned cp = py_string_point(text, &at);
+    zxv_set(out, zxv_number((double)idx++), py_string_character(cp));
+  }
+  return out;
+}
+
 /* Decode a ZX UTF-16 string to a heap-allocated NUL-terminated UTF-8 buffer. */
 static char *py_cstr(zx_value value, size_t *out_len) {
   zx_value s = zxv_is_string(value) ? value : zxv_to_string(value);
@@ -28,15 +69,12 @@ static char *py_cstr(zx_value value, size_t *out_len) {
     py_throw("RuntimeError", "out of memory");
   }
   size_t pos = 0;
-  for (size_t i = 0; i < units; i++) {
-    unsigned u = (unsigned)zxv_char_code(s, (double)i);
-    unsigned cp = u;
-    if (u >= 0xd800 && u <= 0xdbff && i + 1 < units) {
-      unsigned lo = (unsigned)zxv_char_code(s, (double)(i + 1));
-      if (lo >= 0xdc00 && lo <= 0xdfff) {
-        cp = 0x10000 + (((u - 0xd800) << 10) | (lo - 0xdc00));
-        i++;
-      }
+  for (size_t i = 0; i < units;) {
+    unsigned cp = (unsigned)zxv_char_code(s, (double)i);
+    if (cp >= 0xd800 && cp <= 0xdbff) {
+      cp = py_string_point(s, &i);
+    } else {
+      i++;
     }
     if (cp < 0x80) {
       buf[pos++] = (char)cp;
@@ -277,23 +315,7 @@ static zx_value py_to_array(zx_value it) {
     return out;
   }
   if (zxv_is_string(it)) {
-    zx_value out = zxv_array();
-    size_t idx = 0, units = (size_t)zxv_length(it);
-    for (size_t at = 0; at < units;) {
-      size_t end = at + 1;
-      unsigned first = (unsigned)zxv_char_code(it, (double)at);
-      if (first >= 0xd800 && first <= 0xdbff && end < units) {
-        unsigned second = (unsigned)zxv_char_code(it, (double)end);
-        if (second >= 0xdc00 && second <= 0xdfff) {
-          end++;
-        }
-      }
-      zxv_set(
-          out, zxv_number((double)idx++),
-          zxv_method2(it, "slice", zxv_number((double)at), zxv_number((double)end)));
-      at = end;
-    }
-    return out;
+    return py_string_characters(it);
   }
   if (!py_absent(it) && zxv_equal(zxv_typeof(zxv_get(it, zxv_string("__iter__"))),
                                   zxv_string("function"))) {

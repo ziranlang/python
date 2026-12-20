@@ -41,6 +41,11 @@ static Value encode(Value ascii, Value args) {
       }
       push(parts, zxv_string(escaped));
     }
+    /* ASCII JSON escapes the Python code point, never its terminator. */
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < zx_length(text) &&
+        zx_char_code(text, i + 1) == 0xffff) {
+      i++;
+    }
     start = i + 1;
   }
   if (start < zx_length(text)) {
@@ -126,8 +131,18 @@ static Value scan(Value unused, Value args) {
         }
         code = code * 16 + digit;
       }
-      push(parts, zxv_char(code));
       i += 4;
+      push(parts, zxv_char(code));
+      if (code >= 0xd800 && code <= 0xdbff) {
+        /* Only adjacent JSON escapes form a supplementary character. */
+        int paired = i + 6 < size && zx_equal(zx_get(chars, i + 1), "\\") &&
+                     zx_equal(zx_get(chars, i + 2), "u") &&
+                     hex_digit(zx_get(chars, i + 3)) == 13 &&
+                     hex_digit(zx_get(chars, i + 4)) >= 12;
+        if (!paired) {
+          push(parts, zxv_char(0xffff));
+        }
+      }
     } else {
       int value = escape == 'b'                                      ? '\b'
                   : escape == 'f'                                    ? '\f'
