@@ -21,7 +21,7 @@ static Value encode(Value ascii, Value args) {
       continue;
     }
     if (i != start) {
-      push(parts, zx_method(text, "slice", start, i));
+      push(parts, zxv_units(text, start, i - start));
     }
     const char *short_escape = c == '"'    ? "\\\""
                                : c == '\\' ? "\\\\"
@@ -49,10 +49,10 @@ static Value encode(Value ascii, Value args) {
     start = i + 1;
   }
   if (start < zx_length(text)) {
-    push(parts, zx_method(text, "slice", start));
+    push(parts, zxv_units_after(text, start));
   }
   push(parts, zx("\""));
-  return zx_method(parts, "join", "");
+  return zxv_join_items(parts, zx(""));
 }
 
 static void decode_error(Value text, Value chars, int pos, const char *message) {
@@ -109,7 +109,7 @@ static Value scan(Value unused, Value args) {
   for (int i = first; i < size; i++) {
     Value ch = zx_get(chars, i);
     if (zx_equal(ch, "\"")) {
-      return py_tuple_from_array(zx_list(zx_method(parts, "join", ""), i + 1));
+      return py_tuple_from_array(zx_list(zxv_join_items(parts, zx("")), i + 1));
     }
     if (!zx_equal(ch, "\\")) {
       if (strict && zx_char_code(ch, 0) < 32) {

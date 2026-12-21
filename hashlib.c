@@ -4,6 +4,7 @@
 #include "../crypto/digest32.h"
 #include "../crypto/sha512.h"
 #include "py_common.h"
+#include "py_case.h"
 #include <zx.h>
 
 static const char *const names[] = {"sha1",   "sha256", "sha512",
@@ -181,7 +182,7 @@ static ZxCryptoHash lookup(Value name, Value error) {
   if (!zxv_is_string(name)) {
     py_throw("TypeError", "name must be a string");
   }
-  Value lowered = zx_method(name, "toLowerCase");
+  Value lowered = py_lower(name);
   for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
     if (zx_equal(lowered, names[i]) ||
         (i != ZX_CRYPTO_MD5 && zx_equal(lowered, zx_join("sha-", names[i] + 3)))) {
@@ -235,7 +236,7 @@ static Value file_digest(Value create, Value args) {
     return hash;
   }
   int regular = !py_absent(zx_get(file, "$handle")) &&
-                zx_truth(zx_method(zx_get(file, "mode"), "includes", "b"));
+                zxv_find(zx_get(file, "mode"), zx("b"), 0) >= 0;
   if ((!regular && py_absent(zx_get(file, "readinto"))) ||
       py_absent(zx_get(file, "readable")) || !zx_truth(zx_method(file, "readable"))) {
     py_throw("ValueError", "not a file-like object in binary reading mode.");
@@ -317,7 +318,7 @@ static void zx_module_init(void) {
                                         "SHA224Type", "SHA384Type", "MD5Type"};
   for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
     Value name = zxv_string(names[i]), full = zx_join("openssl_", name);
-    zx_method(algorithms, "push", name);
+    zxv_append(algorithms, name);
     zx_set(low, full, constructor(type, i, zx("_hashlib"), full));
     Value m = i == ZX_CRYPTO_MD5 ? md5 : i == ZX_CRYPTO_SHA1 ? sha1 : sha2;
     const char *label = i == ZX_CRYPTO_MD5    ? "_md5"

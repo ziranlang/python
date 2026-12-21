@@ -83,11 +83,11 @@ static zx_value py_slice_mutation(zx_value context, zx_value args) {
   if (zxv_equal(name, zxv_string("indices"))) {
     return py_slice_indices_readonly(zxv_null(), args);
   }
-  py_throw_val(
-      "AttributeError",
-      zxv_method1(zxv_list(zxv_string("'slice' object has no attribute '"), name,
-                           zxv_string("' and no __dict__ for setting new attributes")),
-                  "join", zxv_string("")));
+  py_throw_val("AttributeError",
+               zxv_join_items(
+                   zxv_list(zxv_string("'slice' object has no attribute '"), name,
+                            zxv_string("' and no __dict__ for setting new attributes")),
+                   zxv_string("")));
   return zxv_null();
 }
 
@@ -116,10 +116,10 @@ static zx_value py_slice_indices(zx_value bounds, zx_value args) {
       !isfinite(number) || floor(number) != number) {
     py_throw_val(
         "TypeError",
-        zxv_method1(
+        zxv_join_items(
             zxv_list(zxv_string("'"), py_type_name(length),
                      zxv_string("' object cannot be interpreted as an integer")),
-            "join", zxv_string("")));
+            zxv_string("")));
   }
   if (number < 0) {
     py_throw("ValueError", "length should not be negative");

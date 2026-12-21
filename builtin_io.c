@@ -1,4 +1,5 @@
 #include "py_common.h"
+#include "py_case.h"
 #include "../bytes/utf8.h"
 #include <zx.h>
 
@@ -411,7 +412,7 @@ static Value filesystem(Value ignored, Value args) {
     for (__c_file *p = __c_files; p; p = p->next) {
       const char *leaf = __c_child(p->name, name);
       if (leaf) {
-        zx_method(names, "push", py_str_n(leaf, strlen(leaf)));
+        zxv_append(names, py_str_n(leaf, strlen(leaf)));
       }
     }
     return names;
@@ -459,7 +460,7 @@ static Value open_file(Value unused, Value args) {
     if (!zxv_is_string(encoding)) {
       py_throw("TypeError", "encoding must be a string");
     }
-    Value name = zx_method(encoding, "toLowerCase");
+    Value name = py_lower(encoding);
     if (!zx_equal(name, "utf-8") && !zx_equal(name, "utf8") &&
         !zx_equal(name, "utf_8")) {
       py_throw("LookupError", "only UTF-8 files are supported");
@@ -529,6 +530,5 @@ static Value open_file(Value unused, Value args) {
 static void zx_module_init(void) {
   zxv_export("_filesystem", zxv_bind(filesystem, zx_null()));
   zxv_export("input", zxv_bind(input_line, zx_null()));
-  zxv_export(
-      "open", zxv_bind(open_file, zx_null()));
+  zxv_export("open", zxv_bind(open_file, zx_null()));
 }

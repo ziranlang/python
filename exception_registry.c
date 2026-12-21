@@ -5,7 +5,7 @@
 #include <zx.h>
 
 static Value construct(Value name, Value args) {
-  Value values = py_tuple_from_array(zxv_method0(args, "slice"));
+  Value values = py_tuple_from_array(zxv_range(args, 0, zxv_length(args)));
   int n = (int)zx_length(values);
   Value message = n ? zx_get(values, 0) : zx("");
   Value result = zx_props("kind", name, "message", message, "args", values);
@@ -37,7 +37,8 @@ static Value construct(Value name, Value args) {
       zxv_throw(zx_props("kind", "ValueError", "message",
                          "expected a non-empty exception sequence"));
     }
-    zx_set(result, "exceptions", py_tuple_from_array(zxv_method0(members, "slice")));
+    zx_set(result, "exceptions",
+           py_tuple_from_array(zxv_range(members, 0, zxv_length(members))));
   }
   return result;
 }
@@ -90,7 +91,7 @@ static void define_exception(Value types, Value name, Value base, Value setup) {
   if (zx_truth(base)) {
     Value bases = zx_list(parent);
     if (zx_equal(name, "ExceptionGroup")) {
-      zx_method(bases, "push", zx_get(types, "Exception"));
+      zxv_append(bases, zx_get(types, "Exception"));
     }
     zx_set(type, "__bases__", py_tuple_from_array(bases));
   }
@@ -113,8 +114,8 @@ static int derives_from(Value type, Value target) {
       if (zx_equal(base, target)) {
         return 1;
       }
-      if (!py_absent(base) && !zx_truth(zx_method(queue, "includes", base))) {
-        zx_method(queue, "push", base);
+      if (!py_absent(base) && zxv_index(queue, base, 0) < 0) {
+        zxv_append(queue, base);
       }
     }
   }

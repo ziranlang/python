@@ -99,11 +99,14 @@ static char *py_cstr(zx_value value, size_t *out_len) {
   return buf;
 }
 
+/* Decodes UTF-8, replacing each malformed sequence with one U+FFFD. Every
+ * byte yields at most one code unit, so LEN units always suffice. */
 static zx_value py_str_n(const char *text, size_t len) {
-  zx_value empty = __zxv_empty_string();
-  zx_value chunks = zxv_array();
-  zx_value units = zxv_array();
-  unsigned chunk_count = 0, unit_count = 0;
+  unsigned short *units = (unsigned short *)malloc((len ? len : 1) * sizeof *units);
+  if (!units) {
+    py_throw("MemoryError", "out of memory");
+  }
+  size_t count = 0;
   const unsigned char *at = (const unsigned char *)text;
   const unsigned char *end = at + len;
   while (at < end) {
@@ -134,18 +137,14 @@ static zx_value py_str_n(const char *text, size_t len) {
     }
     if (code > 0xffff) {
       code -= 0x10000;
-      zxv_set(units, zxv_number(unit_count++), zxv_char(0xd800 + code / 1024));
+      units[count++] = (unsigned short)(0xd800 + code / 1024);
       code = 0xdc00 + code % 1024;
     }
-    zxv_set(units, zxv_number(unit_count++), zxv_char(code));
-    if (unit_count >= 4096) {
-      zxv_set(chunks, zxv_number(chunk_count++), zxv_method1(units, "join", empty));
-      units = zxv_array();
-      unit_count = 0;
-    }
+    units[count++] = (unsigned short)code;
   }
-  zxv_set(chunks, zxv_number(chunk_count), zxv_method1(units, "join", empty));
-  return zxv_method1(chunks, "join", empty);
+  zx_value result = zxv_units_from(units, (unsigned)count);
+  free(units);
+  return result;
 }
 
 static int py_is_bytes(zx_value v) {

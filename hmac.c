@@ -172,8 +172,7 @@ static void zx_module_init(void) {
   zx_set(low, "__module__", "_hashlib");
   zxv_export("create", zxv_bind(create_mac, spec));
   zxv_export("HMAC", type);
-  zxv_export(
-      "digest", zxv_bind(create_mac, zx_props("once", 1)));
+  zxv_export("digest", zxv_bind(create_mac, zx_props("once", 1)));
   zxv_export("compare_digest", zxv_bind(compare_digest, zx_null()));
   Value outer = zxv_new_bytes(zx(256)), inner = zxv_new_bytes(zx(256));
   for (unsigned i = 0; i < 256; i++) {

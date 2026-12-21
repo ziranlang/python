@@ -882,6 +882,5 @@ static void zx_module_init(void) {
   zxv_export("dispatch", zxv_bind(dispatch, zx_null()));
   zxv_export("mapping", zxv_bind(mapping, zx_null()));
   zxv_export("adopt", zxv_bind(adopt, zx_null()));
-  zxv_export(
-      "create", zxv_bind(create, zx_null()));
+  zxv_export("create", zxv_bind(create, zx_null()));
 }

@@ -257,7 +257,7 @@ static zx_value replace(zx_value text, zx_value args, size_t count, zx_value kw)
     py_string_point(text, &at);
   }
   push(pieces, span(text, first, length));
-  return zxv_method1(pieces, "join", replacement);
+  return zxv_join_items(pieces, replacement);
 }
 
 static int endpoint(zx_value text, zx_value part, size_t first, size_t end,
