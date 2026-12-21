@@ -3,6 +3,7 @@
 
 #include "py_args.h"
 #include <math.h>
+#include <stdio.h>
 #include "../json/scan.h"
 #include <zx.h>
 
@@ -40,8 +41,10 @@ static Value py_json_error(Value message, Value doc, Value position) {
       }
     }
   }
-  Value description =
-      zx_join(message, ": line ", line, " column ", pos - last, " (char ", pos, ")");
+  char where[96];
+  snprintf(where, sizeof where, ": line %.0f column %.0f (char %.0f)", line, pos - last,
+           pos);
+  Value description = zx_join(message, where);
   return zx_props("kind", "JSONDecodeError", "message", description, "args",
                   py_tuple_from_array(zx_list(description)), "msg", message, "doc", doc,
                   "pos", position, "lineno", line, "colno", pos - last);
