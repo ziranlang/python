@@ -273,15 +273,29 @@ static Value raised(Value self, Value args) {
   return zx_undefined();
 }
 
+/* What a task runs can come from another language, whose `then` needs its receiver. */
+static Value open_task(Value self, Value unused) {
+  (void)unused;
+  Value coroutine = zx_get(self, "$coroutine");
+  return zxv_call_this(zx_get(coroutine, "then"), coroutine,
+                       zx_list(zxv_bind(returned, self), zxv_bind(raised, self)));
+}
+
+static Value run_task(Value self) {
+  Value outcome = zx_protect(zxv_callback(open_task), self, zx_undefined());
+  if (!zx_truth(zx_get(outcome, 0))) {
+    raised(self, zx_list(zx_get(outcome, 1)));
+  }
+  return zx_undefined();
+}
+
 static void start(Value self, Value ignored) {
   (void)ignored;
   if (zx_truth(zx_get(self, "$must_cancel"))) {
     returned(self, zx_undefined());
     return;
   }
-  Value coroutine = zx_get(self, "$coroutine");
-  zxv_async_run(zx_get(self, "$loop"), self, zx_get(coroutine, "then"),
-                zx_list(zxv_bind(returned, self), zxv_bind(raised, self)));
+  zxv_async_run(zx_get(self, "$loop"), self, zxv_callback(run_task), zx_list(self));
 }
 
 static Value get_name(Value self, Value args) {

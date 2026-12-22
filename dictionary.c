@@ -1,9 +1,6 @@
 #include "../records/keymap.h"
 #include "py_args.h"
 
-/* Internal portable lowering operation; not a host provider or public SDK API. */
-extern Value __zxv_mapping(Value operation, Value payload);
-
 static Value wrap(Value table, Value type, Value repr, Value iterate_fn,
                   Value getitem_fn);
 
@@ -39,6 +36,9 @@ static Value key_equal(Value context, Value args) {
   Value left = zx_get(args, 0), right = zx_get(args, 1);
   if (zx_equal(left, right)) {
     return zx_bool(1);
+  }
+  if (zxv_is_string(left) && zxv_is_string(right)) {
+    return zx_bool(0);
   }
   /* Tuple equality uses identity before element rich comparison, preserving
    * shared NaN keys and the short-circuit order of user callbacks. */
@@ -87,15 +87,10 @@ static Value key_equal(Value context, Value args) {
   return zxv_call2(zx_get(context, "fallback"), left, right);
 }
 
-/* How often the Map was written, by anyone. */
-static Value map_changes(Value map) {
-  return __zxv_mapping(zx(5), zx_list(map));
-}
-
 static Value sync_native(Value self, Value args) {
   (void)args;
   Value table = zx_get(self, "$dictionary"), native = zx_get(self, "$native"),
-        seen = zx_get(self, "$native_entries"), before = map_changes(native);
+        seen = zx_get(self, "$native_entries"), before = zxv_table_changes(native);
   Value order = zx_get(table, "order");
   for (size_t i = 0; i < (size_t)zx_length(order); i++) {
     Value entry = zx_get(order, i);
@@ -131,13 +126,14 @@ static Value sync_native(Value self, Value args) {
   /* Equality and hashing may run caller code that writes the Map again. Then
      the next access compares once more. */
   zx_set(self, "$changes",
-         zx_equal(map_changes(native), before) ? before : zx_undefined());
+         zx_equal(zxv_table_changes(native), before) ? before : zx_undefined());
   return table;
 }
 
 static Value table_of(Value self) {
   Value table = zx_get(self, "$dictionary"), native = zx_get(self, "$native");
-  if (py_absent(native) || zx_equal(zx_get(self, "$changes"), map_changes(native)) ||
+  if (py_absent(native) ||
+      zx_equal(zx_get(self, "$changes"), zxv_table_changes(native)) ||
       zx_truth(zx_get(self, "$syncing"))) {
     return table;
   }
@@ -154,7 +150,7 @@ static Value table_of(Value self) {
    Map since the last comparison, the two still agree. */
 static void mirrored(Value self, Value native, Value before) {
   zx_set(self, "$changes",
-         zx_equal(zx_get(self, "$changes"), before) ? map_changes(native)
+         zx_equal(zx_get(self, "$changes"), before) ? zxv_table_changes(native)
                                                     : zx_undefined());
 }
 
@@ -163,7 +159,7 @@ static void mirror_assignment(Value self, Value result, Value key, Value value) 
   if (py_absent(native)) {
     return;
   }
-  Value before = map_changes(native);
+  Value before = zxv_table_changes(native);
   if (zx_truth(zx_get(result, "found"))) {
     key = zx_get(result, "key");
   }
@@ -185,7 +181,7 @@ static void mirror_deletion(Value self, Value result) {
   if (py_absent(native) || !zx_truth(zx_get(result, "found"))) {
     return;
   }
-  Value before = map_changes(native);
+  Value before = zxv_table_changes(native);
   zx_method(native, "delete", zx_get(result, "key"));
   zx_method(zx_get(self, "$native_entries"), "delete", zx_get(result, "key"));
   mirrored(self, native, before);
@@ -432,7 +428,7 @@ static Value clear(Value self, Value args) {
   km_clear(table_of(self));
   Value native = zx_get(self, "$native");
   if (!py_absent(native)) {
-    Value before = map_changes(native);
+    Value before = zxv_table_changes(native);
     zx_method(native, "clear");
     zx_method(zx_get(self, "$native_entries"), "clear");
     mirrored(self, native, before);
@@ -873,23 +869,23 @@ static Value mapping(Value context, Value args) {
   zx_set(self, "$native_entries", seen);
   zx_set(self, "$sync_native", zxv_bind(sync_native, self));
   zx_set(self, "$syncing", zx_bool(0));
-  zx_set(self, "$changes", map_changes(native));
+  zx_set(self, "$changes", zxv_table_changes(native));
   return native;
+}
+
+/* Most keys are text. The other ones ask the program's hash function. */
+static Value hash_key(Value hash, Value args) {
+  Value key = zx_get(args, 0);
+  return zxv_is_string(key) ? zxv_text_hash(key) : zxv_call1(hash, key);
 }
 
 static Value primitive_hash(Value context, Value args) {
   (void)context;
-  return __zxv_mapping(zx(0), zx_list(zx_get(args, 0)));
-}
-
-static Value primitive_equal(Value context, Value args) {
-  (void)context;
-  return __zxv_mapping(zx(1), zx_list(zx_get(args, 0)));
+  return zxv_bind(hash_key, zx_get(args, 0));
 }
 
 static void zx_module_init(void) {
   zxv_export("primitiveHash", zxv_bind(primitive_hash, zx_null()));
-  zxv_export("primitiveEqual", zxv_bind(primitive_equal, zx_null()));
   zxv_export("mapping", zxv_bind(mapping, zx_null()));
   zxv_export("adopt", zxv_bind(adopt, zx_null()));
   zxv_export("create", zxv_bind(create, zx_null()));
