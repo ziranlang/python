@@ -5,6 +5,7 @@
  * wait happens within one callback, and tasks take turns as in CPython. */
 #include "py_args.h"
 #include "py_numeric.h"
+#include "py_text.h"
 #include <zx.h>
 
 enum { PENDING, DONE, FAILED, CANCELLED };
@@ -19,6 +20,43 @@ static Value error(const char *name, Value message) {
   Value registry = zx_import("./exception_registry.c", "registry");
   Value type = zx_get(zx_get(registry, "types"), name);
   return py_absent(message) ? zxv_call0(type) : zxv_call1(type, message);
+}
+
+/* What an error message calls a value that has the wrong type. */
+static Value type_name(Value value) {
+  if (py_absent(value)) {
+    return zx("NoneType");
+  }
+  Value type = zx_get(value, "$type");
+  if (!py_absent(type)) {
+    return zx_get(type, "__name__");
+  }
+  if (zxv_is_array(value)) {
+    return zx(zx_truth(zx_get(value, "$tuple")) ? "tuple" : "list");
+  }
+  return zx(zxv_is_string(value) ? "str" : "object");
+}
+
+static Value shown(Value value) {
+  if (py_absent(value)) {
+    return zx("None");
+  }
+  if (zx_equal(zxv_typeof(value), "boolean")) {
+    return zx(zx_truth(value) ? "True" : "False");
+  }
+  if (py_is_real(value)) {
+    return py_number_repr(value);
+  }
+  if (zxv_is_string(value)) {
+    return zxv_concat(zxv_concat(zx("'"), value), zx("'"));
+  }
+  return zxv_concat(zxv_concat(zx("<"), type_name(value)), zx(" object>"));
+}
+
+static void require_coroutine(int valid, const char *kind, Value value) {
+  if (!valid) {
+    py_throw_val(kind, zxv_concat(zx("a coroutine was expected, got "), shown(value)));
+  }
 }
 
 static int state_of(Value self) {
@@ -294,9 +332,7 @@ static Value create_task(Value loop, Value args) {
   py_validate_keywords(kw, n, names, 2);
   Value coroutine = py_require_arg(args, n, 0, kw, "coro");
   require_loop(loop);
-  if (!is_coroutine(coroutine)) {
-    py_throw("TypeError", "a coroutine was expected");
-  }
+  require_coroutine(is_coroutine(coroutine), "TypeError", coroutine);
   Value name = py_arg(args, n, 1, kw, "name", zx_null());
   return new_task(loop, coroutine, name);
 }
@@ -334,7 +370,10 @@ static Value start_sleep(Value sleep, Value args) {
   }
   zx_set(sleep, "$used", zx_bool(1));
   if (!py_is_real(delay)) {
-    zxv_call1(reject, error("TypeError", zx("sleep requires a number of seconds")));
+    Value kinds = zxv_concat(type_name(delay), zx("' and 'int'"));
+    zxv_call1(reject, error("TypeError",
+                            zxv_concat(zx("'<=' not supported between instances of '"),
+                                       kinds)));
     return zx_undefined();
   }
   double seconds = zx_number(delay);
@@ -489,9 +528,7 @@ static Value run_main(Value loop, Value args) {
     py_throw("RuntimeError",
              "asyncio.run() cannot be called from a running event loop");
   }
-  if (!is_coroutine(coroutine)) {
-    py_throw("ValueError", "a coroutine was expected");
-  }
+  require_coroutine(is_coroutine(coroutine), "ValueError", coroutine);
   zx_set(loop, "$running", zx_bool(1));
   Value task = new_task(loop, coroutine, zx_null()), ended = zxv_awaitable_new();
   zxv_append(zx_get(task, "$callbacks"),
