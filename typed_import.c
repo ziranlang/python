@@ -144,8 +144,25 @@ static Value send_result(Value context, Value result) {
              : result;
 }
 
-static Value resolved(Value context, Value args) {
-  return send_result(context, zx_get(args, 0));
+/* A new result for what CHANGE(context, value) makes of a later value. */
+static Value changed(Value state, Value value) {
+  Value outcome = zx_protect(zx_get(state, "change"), zx_get(state, "context"), value);
+  zxv_awaitable_settle(zx_get(state, "result"), zx_get(outcome, 1),
+                       !zx_truth(zx_get(outcome, 0)));
+  return zxv_undefined();
+}
+
+static Value unchanged(Value state, Value error) {
+  zxv_awaitable_settle(zx_get(state, "result"), error, 1);
+  return zxv_undefined();
+}
+
+static Value later(Value context, Value source, Value change) {
+  Value result = zxv_awaitable_new();
+  zxv_awaitable_react(
+      source, zxv_callback(changed), zxv_callback(unchanged),
+      zxv_record("result", result, "context", context, "change", change));
+  return result;
 }
 
 /* A package calls a Python function. */
@@ -157,7 +174,7 @@ static Value call_back(Value state, Value args) {
   }
   Value result = zxv_invoke_values(zx_get(state, "function"), values);
   if (promise(result)) {
-    return zxv_method1(result, "then", zxv_bind(resolved, context));
+    return later(context, result, zxv_callback(send_result));
   }
   return send_result(context, result);
 }
@@ -400,16 +417,12 @@ static Value incoming(Value context, Value function) {
   return view;
 }
 
-static Value awaited(Value context, Value args) {
-  return receive(context, zx_get(args, 0));
-}
-
 static Value receive(Value context, Value value) {
   if (scalar(value)) {
     return value;
   }
   if (promise(value)) {
-    return zxv_method1(value, "then", zxv_bind(awaited, context));
+    return later(context, value, zxv_callback(receive));
   }
   if (!reference(value)) {
     return value;
