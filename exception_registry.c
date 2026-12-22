@@ -4,6 +4,25 @@
 #include "py_json_error.h"
 #include <zx.h>
 
+static Value construct(Value name, Value args);
+static int matches(Value types, Value obj, Value target);
+
+/* A group of ordinary exceptions is itself one. */
+static int ordinary(Value types, Value members) {
+  for (int i = 0; zxv_is_array(members) && i < zx_length(members); i++) {
+    if (!matches(types, zx_get(members, i), zx_get(types, "Exception"))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static Value construct_group(Value types, Value args) {
+  return construct(
+      zx(ordinary(types, zx_get(args, 1)) ? "ExceptionGroup" : "BaseExceptionGroup"),
+      args);
+}
+
 static Value construct(Value name, Value args) {
   Value values = py_tuple_from_array(zxv_range(args, 0, zxv_length(args)));
   int n = (int)zx_length(values);
@@ -37,6 +56,7 @@ static Value construct(Value name, Value args) {
       zxv_throw(zx_props("kind", "ValueError", "message",
                          "expected a non-empty exception sequence"));
     }
+    zx_set(result, "$group", zx_bool(1));
     zx_set(result, "exceptions",
            py_tuple_from_array(zxv_range(members, 0, zxv_length(members))));
   }
@@ -80,7 +100,8 @@ static Value setup_exception(Value types, Value args) {
 }
 
 static void define_exception(Value types, Value name, Value base, Value setup) {
-  Value type = zxv_bind(construct, name);
+  Value type = zx_equal(name, "BaseExceptionGroup") ? zxv_bind(construct_group, types)
+                                                    : zxv_bind(construct, name);
   zx_set(type, "kind", name);
   zx_set(type, "__name__", name);
   zx_set(type, "$setup", setup);

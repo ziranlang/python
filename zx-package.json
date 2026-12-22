@@ -17,6 +17,10 @@
       "source": "asyncio.c",
       "kind": "library"
     },
+    "asyncio_sync": {
+      "source": "asyncio_sync.py",
+      "kind": "library"
+    },
     "buffers": {
       "source": "buffers.c",
       "kind": "library"
