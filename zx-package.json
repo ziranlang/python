@@ -4,12 +4,12 @@
   "license": "BSD-3-Clause",
   "description": "Python adapters for dictionaries, descriptors, buffers, streams, JSON, exceptions, hashing and release-pinned CPython metadata.",
   "dependencies": {
-    "ziran/bytes": "fcd4cac70a5eaf325b79238ff231937976428601",
-    "ziran/crypto": "44261ed74a239e1f89d85cdc2ff1c99e9cb9f457",
-    "ziran/math": "ae6860a6c31d18a78c3b66a417b3d99e9c02bec2",
-    "ziran/json": "c33f4930fe596e1c9f86dd00fda06939d18ac5a6",
-    "ziran/http": "275ccbc0abb56e369ca83c071249dfdb78f02c18",
-    "ziran/text": "4a7c1fa629c6c72616468fa1a8c5f4364d38034b",
+    "ziran/bytes": "d57b3c45329c94acbeba99572f5a1c102ef33860",
+    "ziran/crypto": "a96e10c5c85085c9991e9cdb03e8467751a0da18",
+    "ziran/math": "3e06d3057c67f6824dec03104398c2caa687f490",
+    "ziran/json": "f4d4a04f48f54aae5c0377fcd50c452479e4fd77",
+    "ziran/http": "8d9329f34d61741d32527d90c6a6ae60b6cf0be7",
+    "ziran/text": "36598bf949aca3b064d7bd66d022afbe58ac1916",
     "ziran/records": "afd4e40422c3056686630cf89432d94dae605144"
   },
   "entries": {
