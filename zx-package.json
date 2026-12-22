@@ -49,6 +49,10 @@
       "source": "slices.c",
       "kind": "library"
     },
+    "format": {
+      "source": "format.c",
+      "kind": "library"
+    },
     "string_methods": {
       "source": "string_methods.c",
       "kind": "library"
@@ -102,6 +106,7 @@
       "opcode_behavior.h",
       "py_equal.h",
       "py_index.h",
+      "text_methods.h",
       "py_numeric.h"
     ]
   },

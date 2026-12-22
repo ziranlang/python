@@ -23,17 +23,9 @@ static size_t unit_offset(zx_value text, size_t count) {
 }
 
 static zx_value span(zx_value text, size_t first, size_t end) {
-  if (first == end) {
-    return zxv_string("");
-  }
-  if (first == 0 && end == (size_t)zxv_length(text)) {
-    return text;
-  }
-  if (end - first == 1) {
-    return zxv_char((unsigned)zxv_char_code(text, (double)first));
-  }
-  size_t mid = first + (end - first) / 2;
-  return zxv_concat(span(text, first, mid), span(text, mid, end));
+  return first == 0 && end == (size_t)zxv_length(text)
+             ? text
+             : zxv_units(text, (double)first, (double)(end - first));
 }
 
 static int whitespace(unsigned c) {
@@ -133,53 +125,38 @@ static zx_value compare(zx_value context, zx_value args) {
   return zxv_number(i < m ? 1 : j < n ? -1 : 0);
 }
 
-static zx_value strip(zx_value text, zx_value args, size_t count, zx_value kw) {
-  if (count > 1 || (!py_absent(kw) && zxv_length(zxv_keys(kw)))) {
-    py_throw("TypeError", "str.strip expects at most one positional argument");
-  }
-  zx_value chars = count ? zxv_get(args, zxv_number(0)) : zxv_null();
-  if (!py_absent(chars) && !zxv_is_string(chars)) {
-    py_throw("TypeError", "strip arg must be None or str");
-  }
-  chars = input_text(chars);
-  size_t first = 0, end = (size_t)zxv_length(text), last = 0;
-  while (first < end) {
-    size_t next = first;
-    if (!contains(chars, py_string_point(text, &next))) {
-      break;
-    }
-    first = next;
-  }
-  for (size_t at = first; at < end;) {
-    if (!contains(chars, py_string_point(text, &at))) {
-      last = at;
-    }
-  }
-  return span(text, first, last < first ? first : last);
-}
+#include "text_methods.h"
 
-static zx_value split(zx_value text, zx_value args, size_t count, zx_value kw) {
+static zx_value split(zx_value text, zx_value args, size_t count, zx_value kw, int back,
+                      int binary) {
   static const char *const names[] = {"sep", "maxsplit"};
   if (count > 2) {
-    py_throw("TypeError", "str.split expects at most two arguments");
+    char message[64];
+    snprintf(message, sizeof message, "%s() takes at most 2 arguments (%zu given)",
+             back ? "rsplit" : "split", count);
+    py_throw("TypeError", message);
   }
   py_validate_keywords(kw, count, names, 2);
   zx_value separator = py_arg(args, count, 0, kw, "sep", zxv_null());
   zx_value limit = py_arg(args, count, 1, kw, "maxsplit", zxv_number(-1));
   long long maximum = py_slice_integer(limit);
   if (!py_absent(separator) && !zxv_is_string(separator)) {
-    py_throw("TypeError", "separator must be str or None");
+    py_throw_val("TypeError", zxv_concat(zxv_string("must be str or None, not "),
+                                         py_type_name(separator)));
   }
   separator = input_text(separator);
   if (!py_absent(separator) && !zxv_length(separator)) {
     py_throw("ValueError", "empty separator");
+  }
+  if (back) {
+    return rsplit(text, separator, maximum, binary);
   }
   zx_value result = zxv_array();
   size_t length = (size_t)zxv_length(text), at = 0;
   if (py_absent(separator)) {
     while (at < length) {
       size_t next = at;
-      if (whitespace(py_string_point(text, &next))) {
+      if (blank(py_string_point(text, &next), binary)) {
         at = next;
         continue;
       }
@@ -194,7 +171,7 @@ static zx_value split(zx_value text, zx_value args, size_t count, zx_value kw) {
           break;
         }
         next = at;
-      } while (!whitespace(py_string_point(text, &next)));
+      } while (!blank(py_string_point(text, &next), binary));
       push(result, span(text, first, at));
       if (maximum > 0) {
         maximum--;
@@ -260,10 +237,14 @@ static zx_value replace(zx_value text, zx_value args, size_t count, zx_value kw)
   return zxv_join_items(pieces, replacement);
 }
 
-static int endpoint(zx_value text, zx_value part, size_t first, size_t end,
-                    int suffix) {
+static int endpoint(zx_value text, zx_value part, const char *name, size_t first,
+                    size_t end, int suffix) {
   if (!zxv_is_string(part)) {
-    py_throw("TypeError", "prefix or suffix must be str or a tuple of str");
+    char message[80];
+    snprintf(message, sizeof message,
+             "%s first arg must be str or a tuple of str, not ", name);
+    zx_value type = py_absent(part) ? zxv_string("NoneType") : py_type_name(part);
+    py_throw_val("TypeError", zxv_concat(zxv_string(message), type));
   }
   part = input_text(part);
   size_t width = point_count(part), after;
@@ -274,53 +255,29 @@ static int endpoint(zx_value text, zx_value part, size_t first, size_t end,
   return match(text, at, unit_offset(text, end), part, &after);
 }
 
-static zx_value search(zx_value text, zx_value name, zx_value args, size_t count,
-                       zx_value kw) {
-  if (count < 1 || count > 3 || (!py_absent(kw) && zxv_length(zxv_keys(kw)))) {
-    py_throw("TypeError", "string search expects one to three positional arguments");
-  }
+static zx_value affix(zx_value text, zx_value args, size_t count, zx_value kw,
+                      int suffix) {
+  const char *name = suffix ? "endswith" : "startswith";
+  positional(name, count, 1, 3, kw);
   zx_value part = zxv_get(args, zxv_number(0));
-  int find = zxv_equal(name, zxv_string("find"));
-  if (find && !zxv_is_string(part)) {
-    py_throw("TypeError", "substring must be str");
-  }
   zx_value start = count > 1 ? zxv_get(args, zxv_number(1)) : zxv_null();
   zx_value stop = count > 2 ? zxv_get(args, zxv_number(2)) : zxv_null();
-  size_t length = point_count(text);
+  long long length = (long long)point_count(text);
   long long raw_start = py_absent(start) ? 0 : py_slice_integer(start);
-  long long raw_stop = py_absent(stop) ? (long long)length : py_slice_integer(stop);
-  size_t first = (size_t)zx_range_bound((long long)length, raw_start, 0);
-  size_t end = (size_t)zx_range_bound((long long)length, raw_stop, 0);
-  if (find) {
-    part = input_text(part);
-    if (raw_start <= (long long)length && first <= end) {
-      size_t at = unit_offset(text, first), unit_end = unit_offset(text, end);
-      for (size_t index = first; index <= end; index++) {
-        size_t after;
-        if (match(text, at, unit_end, part, &after)) {
-          return zxv_number((double)index);
-        }
-        if (at == unit_end) {
-          break;
-        }
-        py_string_point(text, &at);
-      }
-    }
-    return zxv_number(-1);
-  }
-  int suffix = zxv_equal(name, zxv_string("endswith"));
+  long long raw_stop = py_absent(stop) ? length : py_slice_integer(stop);
+  size_t first = (size_t)zx_range_bound(length, raw_start, 0);
+  size_t end = (size_t)zx_range_bound(length, raw_stop, 0);
+  int inside = raw_start <= length;
   if (zxv_is_array(part) && zxv_truth(zxv_get(part, zxv_string("$tuple")))) {
     for (size_t i = 0; i < (size_t)zxv_length(part); i++) {
       zx_value entry = zxv_get(part, zxv_number((double)i));
-      int yes = endpoint(text, entry, first, end, suffix);
-      if (yes && raw_start <= (long long)length) {
+      if (endpoint(text, entry, name, first, end, suffix) && inside) {
         return zxv_boolean(1);
       }
     }
     return zxv_boolean(0);
   }
-  int yes = endpoint(text, part, first, end, suffix);
-  return zxv_boolean(yes && raw_start <= (long long)length);
+  return zxv_boolean(endpoint(text, part, name, first, end, suffix) && inside);
 }
 
 static zx_value method(zx_value context, zx_value args) {
@@ -332,21 +289,48 @@ static zx_value method(zx_value context, zx_value args) {
     py_throw("TypeError", "string method requires str and arguments");
   }
   size_t count = py_split_args(operands, &kw);
-  if (zxv_equal(name, zxv_string("replace"))) {
+  int binary = zxv_truth(zxv_get(args, zxv_number(3)));
+#define NAMED(literal) zxv_equal(name, zxv_string(literal))
+  if (NAMED("replace")) {
     return replace(text, operands, count, kw);
   }
-  if (zxv_equal(name, zxv_string("strip"))) {
-    return strip(text, operands, count, kw);
+  if (NAMED("strip") || NAMED("lstrip") || NAMED("rstrip")) {
+    int side = NAMED("strip") ? 3 : NAMED("lstrip") ? 1 : 2;
+    return strip(text, operands, count, kw, side, binary);
   }
-  if (zxv_equal(name, zxv_string("split"))) {
-    return split(text, operands, count, kw);
+  if (NAMED("split") || NAMED("rsplit")) {
+    return split(text, operands, count, kw, NAMED("rsplit"), binary);
   }
-  if (zxv_equal(name, zxv_string("startswith")) ||
-      zxv_equal(name, zxv_string("endswith")) || zxv_equal(name, zxv_string("find"))) {
-    return search(text, name, operands, count, kw);
+  if (NAMED("startswith") || NAMED("endswith")) {
+    return affix(text, operands, count, kw, NAMED("endswith"));
   }
-  py_throw("AttributeError", "unknown Python string method");
-  return zxv_null();
+  static const char *const searches[] = {"find", "rfind", "index", "rindex", "count"};
+  for (int what = FIND; what <= COUNT; what++) {
+    if (NAMED(searches[what])) {
+      return locate(text, operands, count, kw, what, binary);
+    }
+  }
+  if (NAMED("partition") || NAMED("rpartition")) {
+    return partition(text, operands, count, kw, NAMED("rpartition"));
+  }
+  if (NAMED("removeprefix") || NAMED("removesuffix")) {
+    return remove_end(text, operands, count, kw, NAMED("removesuffix"));
+  }
+  if (NAMED("ljust") || NAMED("rjust") || NAMED("center")) {
+    int side = NAMED("ljust") ? -1 : NAMED("rjust");
+    return justify(text, operands, count, kw, side, binary);
+  }
+  if (NAMED("zfill")) {
+    return zfill(text, operands, count, kw);
+  }
+  if (NAMED("expandtabs")) {
+    return expandtabs(text, operands, count, kw);
+  }
+  char label[32];
+  snprintf(label, sizeof label, "%s", zxv_utf8(name));
+  positional(label, count, 0, 0, kw);
+  return label[0] == 'i' ? ascii_class(text, name) : ascii_case(text, name);
+#undef NAMED
 }
 
 static void zx_module_init(void) {
