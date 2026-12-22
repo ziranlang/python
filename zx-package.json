@@ -4,13 +4,13 @@
   "license": "BSD-3-Clause",
   "description": "Python adapters for dictionaries, descriptors, buffers, streams, JSON, exceptions, hashing and release-pinned CPython metadata.",
   "dependencies": {
-    "ziran/bytes": "0847116f626f56eb972a52086e4a75115bdd0dcc",
-    "ziran/crypto": "165255f29b8761847a707531646498811b78e935",
-    "ziran/math": "37831e2b507552efdfa2994dfc528a33fc081e0b",
-    "ziran/json": "210599b27c57d7f5d3c7bb23f95efa9d0b9cd44f",
-    "ziran/http": "238da4b277011d37849e3081781fd23bc3a9b9fd",
-    "ziran/text": "92e736823167cd8712bd6e9318696a3dc8f0a003",
-    "ziran/records": "c9f28ef5fe50ebda06d7832f1b96cc21606f9640"
+    "ziran/bytes": "252354dbeda159ec2e3f27fc8fa4f93275a5cd51",
+    "ziran/crypto": "55b463914959715ebf53c34fd13e7d298a7218f8",
+    "ziran/math": "095a106eb26374bc05d6890c568d4f57707eee48",
+    "ziran/json": "6a65096726a205d848f3cee6206cf96b1e5e4d49",
+    "ziran/http": "4df7617bd70e66985fe157f2a7b13906e74d7619",
+    "ziran/text": "ae042e7ef8911f0d6d5e46c23629aad000d1acb4",
+    "ziran/records": "afd4e40422c3056686630cf89432d94dae605144"
   },
   "entries": {
     "asyncio": {
