@@ -13,12 +13,12 @@ export declare function add_type(...args: any[]): any;
 
 export declare function init(...args: any[]): any;
 
-export const encodings_map: any;
-export const suffix_map: any;
-export const common_types: any;
-export const types_map: any;
-export const inited: boolean;
-export const knownfiles: any;
-export const MimeTypes: any;
+export declare const encodings_map: any;
+export declare const suffix_map: any;
+export declare const common_types: any;
+export declare const types_map: any;
+export declare const inited: boolean;
+export declare const knownfiles: any;
+export declare const MimeTypes: any;
 
 export declare function _attach(...args: any[]): any;
