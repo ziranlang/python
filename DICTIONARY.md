@@ -16,10 +16,12 @@ entirely between observations, such as foreign deletion and reinsertion of the
 same key, cannot reproduce every Python iterator mutation diagnostic.
 
 Each adapter connected to a generic Map retains its protected synchronization
-callback, just as it retains its other bound methods. Observations still scan
-the native mirror and preserve foreign writes, callback order and exception
-recovery. Retaining the callback avoids constructing another bound function on
-every read or write; it does not remove the mirror scan.
+callback, just as it retains its other bound methods. The Map counts its
+writes, and the adapter compares its entries with the Map only after somebody
+else wrote it, so an access costs the same at every size. In a browser, a
+borrowed method such as `Map.prototype.set.call(map, key, value)` is noticed
+only when it changes the Map's size: replacing the value of an existing key
+that way stays unseen until the next counted write.
 
 The frontend routes dictionary literals, comprehensions, indexed reads and
 writes, membership, deletion, saved methods, unions and mapping patterns through
