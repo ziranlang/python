@@ -100,6 +100,8 @@
       "compat_pickle_data.h",
       "opcode_metadata_data.h",
       "opcode_behavior.h",
+      "py_equal.h",
+      "py_index.h",
       "py_numeric.h"
     ]
   },
