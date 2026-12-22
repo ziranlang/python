@@ -5,6 +5,8 @@ export declare const CancelledError: any;
 
 export declare function call_later(...args: any[]): any;
 
+export declare function cancellable(...args: any[]): any;
+
 export declare function current_task(...args: any[]): any;
 
 export declare function create_future(...args: any[]): any;

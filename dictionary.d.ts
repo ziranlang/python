@@ -5,6 +5,4 @@ export declare function adopt(...args: any[]): any;
 
 export declare function mapping(...args: any[]): any;
 
-export declare function primitiveEqual(...args: any[]): any;
-
 export declare function primitiveHash(...args: any[]): any;
