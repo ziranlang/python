@@ -7,6 +7,7 @@ from _asyncio import (
     InvalidStateError,
     TimeoutError,
     call_later,
+    cancellable,
     create_future,
     create_task,
     current_task,
@@ -246,7 +247,7 @@ def timeout(delay):
 async def wait_for(fut, timeout):
     if timeout is None or timeout > 0:
         async with Timeout(None if timeout is None else time() + timeout):
-            return await fut
+            return await cancellable(fut)
     if not hasattr(fut, "add_done_callback"):
         fut = create_task(fut)
     if not fut.done():

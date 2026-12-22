@@ -273,10 +273,38 @@ static Value raised(Value self, Value args) {
   return zx_undefined();
 }
 
-/* What a task runs can come from another language, whose `then` needs its receiver. */
+/* Promises of another language */
+
+static Value settled(Value self, Value args) {
+  finish(self, DONE, zx_get(args, 0));
+  return zx_undefined();
+}
+
+static Value failed(Value self, Value args) {
+  finish(self, FAILED, zx_get(args, 0));
+  return zx_undefined();
+}
+
+/* The task that waits for VALUE can be cancelled even if a promise never settles. */
+static Value cancellable(Value loop, Value value) {
+  int promise = zxv_value_type(value) == ZXV_USERDATA &&
+                zx_equal(zxv_userdata_class(value), "Promise");
+  if (!promise || py_absent(zxv_async_get(loop))) {
+    return value;
+  }
+  Value self = new_future(loop);
+  zxv_call_this(zx_get(value, "then"), value,
+                zx_list(zxv_bind(settled, self), zxv_bind(failed, self)));
+  return self;
+}
+
+static Value cancellable_value(Value loop, Value args) {
+  return cancellable(loop, zx_get(args, 0));
+}
+
 static Value open_task(Value self, Value unused) {
   (void)unused;
-  Value coroutine = zx_get(self, "$coroutine");
+  Value coroutine = cancellable(zx_get(self, "$loop"), zx_get(self, "$coroutine"));
   return zxv_call_this(zx_get(coroutine, "then"), coroutine,
                        zx_list(zxv_bind(returned, self), zxv_bind(raised, self)));
 }
@@ -630,6 +658,7 @@ static void zx_module_init(void) {
   zxv_export("create_task", zxv_bind(create_task, loop));
   zxv_export("create_future", zxv_bind(create_future, loop));
   zxv_export("current_task", zxv_bind(current_task, loop));
+  zxv_export("cancellable", zxv_bind(cancellable_value, loop));
   zxv_export("call_later", zxv_bind(call_later, loop));
   zxv_export("CancelledError", zx_get(errors, "CancelledError"));
   zxv_export("InvalidStateError", zx_get(errors, "InvalidStateError"));
