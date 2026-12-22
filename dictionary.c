@@ -87,10 +87,15 @@ static Value key_equal(Value context, Value args) {
   return zxv_call2(zx_get(context, "fallback"), left, right);
 }
 
+/* How often the Map was written, by anyone. */
+static Value map_changes(Value map) {
+  return __zxv_mapping(zx(5), zx_list(map));
+}
+
 static Value sync_native(Value self, Value args) {
   (void)args;
   Value table = zx_get(self, "$dictionary"), native = zx_get(self, "$native"),
-        seen = zx_get(self, "$native_entries");
+        seen = zx_get(self, "$native_entries"), before = map_changes(native);
   Value order = zx_get(table, "order");
   for (size_t i = 0; i < (size_t)zx_length(order); i++) {
     Value entry = zx_get(order, i);
@@ -123,12 +128,17 @@ static Value sync_native(Value self, Value args) {
     }
     zx_set(entry, "value", value);
   }
+  /* Equality and hashing may run caller code that writes the Map again. Then
+     the next access compares once more. */
+  zx_set(self, "$changes",
+         zx_equal(map_changes(native), before) ? before : zx_undefined());
   return table;
 }
 
 static Value table_of(Value self) {
-  Value table = zx_get(self, "$dictionary");
-  if (py_absent(zx_get(self, "$native")) || zx_truth(zx_get(self, "$syncing"))) {
+  Value table = zx_get(self, "$dictionary"), native = zx_get(self, "$native");
+  if (py_absent(native) || zx_equal(zx_get(self, "$changes"), map_changes(native)) ||
+      zx_truth(zx_get(self, "$syncing"))) {
     return table;
   }
   zx_set(self, "$syncing", zx_bool(1));
@@ -140,16 +150,26 @@ static Value table_of(Value self) {
   return table;
 }
 
+/* The table and the Map took the same write. Unless somebody else wrote the
+   Map since the last comparison, the two still agree. */
+static void mirrored(Value self, Value native, Value before) {
+  zx_set(self, "$changes",
+         zx_equal(zx_get(self, "$changes"), before) ? map_changes(native)
+                                                    : zx_undefined());
+}
+
 static void mirror_assignment(Value self, Value result, Value key, Value value) {
   Value native = zx_get(self, "$native");
   if (py_absent(native)) {
     return;
   }
+  Value before = map_changes(native);
   if (zx_truth(zx_get(result, "found"))) {
     key = zx_get(result, "key");
   }
   zx_method(native, "set", key, value);
   zx_method(zx_get(self, "$native_entries"), "set", key, zx_get(result, "entry"));
+  mirrored(self, native, before);
 }
 
 static Value assign(Value self, Value key, Value value, int only_missing) {
@@ -165,8 +185,10 @@ static void mirror_deletion(Value self, Value result) {
   if (py_absent(native) || !zx_truth(zx_get(result, "found"))) {
     return;
   }
+  Value before = map_changes(native);
   zx_method(native, "delete", zx_get(result, "key"));
   zx_method(zx_get(self, "$native_entries"), "delete", zx_get(result, "key"));
+  mirrored(self, native, before);
 }
 
 static Value erase(Value self, Value key) {
@@ -408,9 +430,12 @@ static Value clear(Value self, Value args) {
   positional(args, zx("clear"), 0, 0);
   (void)args;
   km_clear(table_of(self));
-  if (!py_absent(zx_get(self, "$native"))) {
-    zx_method(zx_get(self, "$native"), "clear");
+  Value native = zx_get(self, "$native");
+  if (!py_absent(native)) {
+    Value before = map_changes(native);
+    zx_method(native, "clear");
     zx_method(zx_get(self, "$native_entries"), "clear");
+    mirrored(self, native, before);
   }
   return zx_null();
 }
@@ -809,14 +834,8 @@ static Value create(Value context, Value args) {
   Value table = km_new(zx_get(args, 0), zxv_bind(key_equal, equality));
   zx_set(table, "equal-context", equality);
   zx_set(table, "viewtypes", zx_get(args, 8));
-  Value self =
-      wrap(table, zx_get(args, 2), zx_get(args, 3), zx_get(args, 6), zx_get(args, 7));
-  Value keys = zx_list(zx("$dictionary"), zx("$native"), zx("$native_entries"),
-                       zx("$sync_native"), zx("get"), zx("__setitem__"), zx("$syncing"),
-                       zx("hash"));
-  return __zxv_mapping(zx(2), zx_list(self, table, zx_undefined(), zx_undefined(),
-                                      zx_get(self, "get"), zx_get(self, "__setitem__"),
-                                      zx_undefined(), keys));
+  return wrap(table, zx_get(args, 2), zx_get(args, 3), zx_get(args, 6),
+              zx_get(args, 7));
 }
 
 static Value adopt(Value context, Value args) {
@@ -824,13 +843,10 @@ static Value adopt(Value context, Value args) {
   Value self = zx_get(args, 0);
   zx_set(self, "$native", zx_get(args, 1));
   zx_set(self, "$native_entries", zxv_new_map(zx_array()));
-  /* Retain the protected callback like the adapter's other bound methods.
-   * Every observation still scans the mirror, including foreign writes. */
+  /* Retain the protected callback like the adapter's other bound methods. */
   zx_set(self, "$sync_native", zxv_bind(sync_native, self));
   table_of(self);
-  return __zxv_mapping(zx(4), zx_list(self, zx_get(self, "$native"),
-                                      zx_get(self, "$native_entries"),
-                                      zx_get(self, "$sync_native")));
+  return self;
 }
 
 /* Expose a Python dictionary through the existing generic Map boundary without
@@ -857,7 +873,7 @@ static Value mapping(Value context, Value args) {
   zx_set(self, "$native_entries", seen);
   zx_set(self, "$sync_native", zxv_bind(sync_native, self));
   zx_set(self, "$syncing", zx_bool(0));
-  __zxv_mapping(zx(4), zx_list(self, native, seen, zx_get(self, "$sync_native")));
+  zx_set(self, "$changes", map_changes(native));
   return native;
 }
 
@@ -871,15 +887,9 @@ static Value primitive_equal(Value context, Value args) {
   return __zxv_mapping(zx(1), zx_list(zx_get(args, 0)));
 }
 
-static Value dispatch(Value context, Value args) {
-  (void)context;
-  return __zxv_mapping(zx(3), zx_list(zx_get(args, 0), zx_get(args, 1)));
-}
-
 static void zx_module_init(void) {
   zxv_export("primitiveHash", zxv_bind(primitive_hash, zx_null()));
   zxv_export("primitiveEqual", zxv_bind(primitive_equal, zx_null()));
-  zxv_export("dispatch", zxv_bind(dispatch, zx_null()));
   zxv_export("mapping", zxv_bind(mapping, zx_null()));
   zxv_export("adopt", zxv_bind(adopt, zx_null()));
   zxv_export("create", zxv_bind(create, zx_null()));
