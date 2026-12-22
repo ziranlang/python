@@ -565,6 +565,44 @@ static Value attach(Value library) {
 #define DEFAULT_MAP(name) table(name, sizeof(name) / sizeof(name[0]))
 
 static void zx_module_init(void) {
+  zxv_type_source(
+      "export type MimePath = string | Uint8Array | { __fspath__(): string | "
+      "Uint8Array; };\n"
+      "export type MimeGuess = [ string | null, string | null ];\n"
+      "export type MimeFileOptions = { $keywords: { strict?: boolean; }; };\n"
+      "export interface MimeTypesDB { types_map: [ Map<string, string>, "
+      "Map<string, string> ]; types_map_inv: [ Map<string, string[]>, "
+      "Map<string, string[]> ]; encodings_map: Map<string, string>; suffix_map: "
+      "Map<string, string>; add_type(type: string, ext: string, strict?: "
+      "boolean): null; guess_type(url: MimePath, strict?: boolean): MimeGuess; "
+      "guess_file_type(path: MimePath, options?: MimeFileOptions): MimeGuess; "
+      "guess_all_extensions(type: string, strict?: boolean): string[]; "
+      "guess_extension(type: string, strict?: boolean): string | null; "
+      "read(filename: MimePath, strict?: boolean): null; readfp(fp: { "
+      "readline(): string; }, strict?: boolean): null; "
+      "read_windows_registry(strict?: boolean): null; }\n"
+      "export declare const _attach: (library: object) => null;\n"
+      "export declare const MimeTypes: (filenames?: MimePath[], strict?: "
+      "boolean) => MimeTypesDB;\n"
+      "export declare const knownfiles: string[];\n"
+      "export declare const inited: boolean;\n"
+      "export declare const types_map: Map<string, string>;\n"
+      "export declare const common_types: Map<string, string>;\n"
+      "export declare const suffix_map: Map<string, string>;\n"
+      "export declare const encodings_map: Map<string, string>;\n"
+      "export declare const init: (files?: MimePath[] | null) => null;\n"
+      "export declare const add_type: (type: string, ext: string, strict?: "
+      "boolean) => null;\n"
+      "export declare const guess_type: (url: MimePath, strict?: boolean) => "
+      "MimeGuess;\n"
+      "export declare const guess_file_type: (path: MimePath, options?: "
+      "MimeFileOptions) => MimeGuess;\n"
+      "export declare const guess_all_extensions: (type: string, strict?: "
+      "boolean) => string[];\n"
+      "export declare const guess_extension: (type: string, strict?: boolean) "
+      "=> string | null;\n"
+      "export declare const read_mime_types: (file: MimePath) => Map<string, "
+      "string> | null;\n");
   defaults = zx_props("types_map", DEFAULT_MAP(_types_map_default), "common_types",
                       DEFAULT_MAP(_common_types_default), "suffix_map",
                       DEFAULT_MAP(_suffix_map_default), "encodings_map",

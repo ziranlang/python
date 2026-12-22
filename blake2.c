@@ -319,6 +319,20 @@ static Value constructor(unsigned kind) {
 }
 
 static void zx_module_init(void) {
+  zxv_type_source("export interface Blake2Hash { readonly name: string; readonly "
+                  "digest_size: number; readonly block_size: number; update(data: "
+                  "Uint8Array): void; copy(): Blake2Hash; digest(): Uint8Array; "
+                  "hexdigest(): string; }\n"
+                  "export declare const blake2b: (data?: Uint8Array) => Blake2Hash;\n"
+                  "export declare const blake2s: (data?: Uint8Array) => Blake2Hash;\n"
+                  "export declare const BLAKE2B_SALT_SIZE: number;\n"
+                  "export declare const BLAKE2B_PERSON_SIZE: number;\n"
+                  "export declare const BLAKE2B_MAX_KEY_SIZE: number;\n"
+                  "export declare const BLAKE2B_MAX_DIGEST_SIZE: number;\n"
+                  "export declare const BLAKE2S_SALT_SIZE: number;\n"
+                  "export declare const BLAKE2S_PERSON_SIZE: number;\n"
+                  "export declare const BLAKE2S_MAX_KEY_SIZE: number;\n"
+                  "export declare const BLAKE2S_MAX_DIGEST_SIZE: number;\n");
   zxv_export("blake2b", constructor(0));
   zxv_export("blake2s", constructor(1));
   zxv_export("BLAKE2B_SALT_SIZE", zxv_number(16));

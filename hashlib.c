@@ -299,6 +299,27 @@ static Value constructor(Value type, unsigned i, Value module, Value name) {
 }
 
 static void zx_module_init(void) {
+  zxv_type_source(
+      "export interface HashState { readonly name: string; readonly "
+      "digest_size: number; readonly block_size: number; update(data: "
+      "Uint8Array): void; digest(): Uint8Array; hexdigest(): string; copy(): "
+      "HashState; }\n"
+      "export declare const create: (name: string, data?: Uint8Array) => "
+      "HashState;\n"
+      "export declare const file_digest: (file: any, digest: string | (() => "
+      "HashState)) => HashState;\n"
+      "export declare const algorithms_available: Set<string>;\n"
+      "export declare const algorithms_guaranteed: Set<string>;\n"
+      "export declare const md5: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha1: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha224: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha256: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha384: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha512: (data?: Uint8Array) => HashState;\n"
+      "export declare const _hashlib: Record<string, any>;\n"
+      "export declare const _md5: Record<string, any>;\n"
+      "export declare const _sha1: Record<string, any>;\n"
+      "export declare const _sha2: Record<string, any>;\n");
   Value type = opaque("_hashlib", "HASH"), ctx = zx_object(),
         error = zxv_bind(unsupported, ctx);
   zx_set(ctx, "class", error);

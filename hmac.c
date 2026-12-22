@@ -162,6 +162,24 @@ static Value no_mac(Value ctx, Value args) {
 }
 
 static void zx_module_init(void) {
+  zxv_type_source(
+      "export interface MacState { readonly name: string; readonly digest_size: "
+      "number; readonly block_size: number; update(data: Uint8Array): void; "
+      "digest(): Uint8Array; hexdigest(): string; copy(): MacState; }\n"
+      "export declare const create: (key: Uint8Array, msg?: Uint8Array, "
+      "digestmod?: string | (() => any)) => MacState;\n"
+      "export declare const HMAC: (key: Uint8Array, msg?: Uint8Array, "
+      "digestmod?: string | (() => any)) => MacState;\n"
+      "export declare const digest: (key: Uint8Array, msg: Uint8Array, digest: "
+      "string | (() => any)) => Uint8Array;\n"
+      "export declare const compare_digest: (a: string | Uint8Array, b: string "
+      "| Uint8Array) => boolean;\n"
+      "export declare const trans_5C: Uint8Array;\n"
+      "export declare const trans_36: Uint8Array;\n"
+      "export declare const digest_size: null;\n"
+      "export declare const _HMAC: any;\n"
+      "export declare const _hmac_new: (key: Uint8Array, msg: Uint8Array, "
+      "digestmod: string) => MacState;\n");
   Value spec = zx_object(), type = zxv_bind(create_mac, spec);
   zx_set(type, "__name__", "HMAC");
   zx_set(type, "blocksize", 64);
