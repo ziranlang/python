@@ -26,6 +26,8 @@ static Value input_line(Value unused, Value args) {
   Value bytes = zx_array();
   int c;
   size_t length = 0;
+  /* An earlier end of input does not stop the next call from asking again. */
+  clearerr(stdin);
   while ((c = getchar()) != EOF && c != '\n') {
     zx_set(bytes, length++, c);
   }
