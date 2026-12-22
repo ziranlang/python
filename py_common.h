@@ -220,6 +220,9 @@ static zx_value py_type_name(zx_value value) {
       return name;
     }
   }
+  if (py_is_bytes(value)) {
+    return zxv_string("bytes");
+  }
   if (zxv_is_array(value)) {
     return zxv_truth(zxv_get(value, zxv_string("$tuple"))) ? zxv_string("tuple")
                                                            : zxv_string("list");

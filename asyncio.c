@@ -109,7 +109,8 @@ static void wake(Value wait, Value ignored) {
   zxv_call1(zx_get(wait, state == DONE ? "resolve" : "reject"), value);
 }
 
-/* `await` calls this as the "then" method. The program's current task waits. */
+/* The "then" method, for awaiting.c and for JavaScript's `await`. The program's
+ * current task waits. */
 static Value wait_for(Value self, Value args) {
   Value resolve = zx_get(args, 0), reject = zx_get(args, 1);
   int state = state_of(self);
@@ -234,9 +235,16 @@ static Value set_result(Value self, Value args) {
   return zx_null();
 }
 
+static Value itself(Value self, Value args) {
+  (void)args;
+  return self;
+}
+
 static Value new_future(Value loop) {
-  Value self = zx_props("$loop", loop, "$state", PENDING, "$callbacks", zx_array());
+  Value self = zx_props("$loop", loop, "$state", PENDING, "$callbacks", zx_array(),
+                        "$awaits", 1);
   zx_set(self, "then", zxv_bind(wait_for, self));
+  zx_set(self, "__await__", zxv_bind(itself, self));
   zx_set(self, "done", zxv_bind(is_done, self));
   zx_set(self, "cancelled", zxv_bind(is_cancelled, self));
   zx_set(self, "result", zxv_bind(result, self));
@@ -257,44 +265,41 @@ static void end_task(Value self, int state, Value value) {
   finish(self, state, value);
 }
 
-static Value returned(Value self, Value args) {
+static void returned(Value self, Value value) {
   if (zx_truth(zx_get(self, "$must_cancel"))) {
     end_task(self, CANCELLED, error("CancelledError", zx_get(self, "$message")));
   } else {
-    end_task(self, DONE, zx_get(args, 0));
+    end_task(self, DONE, value);
   }
-  return zx_undefined();
 }
 
-static Value raised(Value self, Value args) {
-  Value value = zx_get(args, 0);
+static void raised(Value self, Value value) {
   int stopped = !py_absent(value) && zx_equal(zx_get(value, "kind"), "CancelledError");
   end_task(self, stopped ? CANCELLED : FAILED, value);
-  return zx_undefined();
 }
 
 /* Promises of another language */
 
-static Value settled(Value self, Value args) {
-  finish(self, DONE, zx_get(args, 0));
-  return zx_undefined();
+static int is_promise(Value value) {
+  return zxv_value_type(value) == ZXV_USERDATA &&
+         zx_equal(zxv_userdata_class(value), "Promise");
 }
 
-static Value failed(Value self, Value args) {
-  finish(self, FAILED, zx_get(args, 0));
-  return zx_undefined();
+static void settled(Value self, Value value) {
+  finish(self, DONE, value);
+}
+
+static void failed(Value self, Value error) {
+  finish(self, FAILED, error);
 }
 
 /* The task that waits for VALUE can be cancelled even if a promise never settles. */
 static Value cancellable(Value loop, Value value) {
-  int promise = zxv_value_type(value) == ZXV_USERDATA &&
-                zx_equal(zxv_userdata_class(value), "Promise");
-  if (!promise || py_absent(zxv_async_get(loop))) {
+  if (!is_promise(value) || py_absent(zxv_async_get(loop))) {
     return value;
   }
   Value self = new_future(loop);
-  zxv_call_this(zx_get(value, "then"), value,
-                zx_list(zxv_bind(settled, self), zxv_bind(failed, self)));
+  zxv_awaitable_react(value, zxv_callback(settled), zxv_callback(failed), self);
   return self;
 }
 
@@ -303,16 +308,16 @@ static Value cancellable_value(Value loop, Value args) {
 }
 
 static Value open_task(Value self, Value unused) {
-  (void)unused;
   Value coroutine = cancellable(zx_get(self, "$loop"), zx_get(self, "$coroutine"));
-  return zxv_call_this(zx_get(coroutine, "then"), coroutine,
-                       zx_list(zxv_bind(returned, self), zxv_bind(raised, self)));
+  Value wait = zxv_call1(zx_import("./awaiting.c", "awaitable"), coroutine);
+  zxv_awaitable_react(wait, zxv_callback(returned), zxv_callback(raised), self);
+  return unused;
 }
 
 static Value run_task(Value self) {
   Value outcome = zx_protect(zxv_callback(open_task), self, zx_undefined());
   if (!zx_truth(zx_get(outcome, 0))) {
-    raised(self, zx_list(zx_get(outcome, 1)));
+    raised(self, zx_get(outcome, 1));
   }
   return zx_undefined();
 }
@@ -386,8 +391,8 @@ static int is_future(Value value) {
 }
 
 static int is_coroutine(Value value) {
-  return is_object(value) && !is_future(value) &&
-         zx_equal(zxv_typeof(zx_get(value, "then")), "function");
+  return is_promise(value) ||
+         (is_object(value) && !is_future(value) && zx_truth(zx_get(value, "$awaits")));
 }
 
 static void require_loop(Value loop) {
@@ -503,8 +508,9 @@ static Value sleep_for(Value loop, Value args) {
   py_validate_keywords(kw, n, names, 2);
   Value sleep =
       zx_props("$owner", loop, "$delay", py_require_arg(args, n, 0, kw, "delay"),
-               "$result", py_arg(args, n, 1, kw, "result", zx_null()));
+               "$result", py_arg(args, n, 1, kw, "result", zx_null()), "$awaits", 1);
   zx_set(sleep, "then", zxv_bind(start_sleep, sleep));
+  zx_set(sleep, "__await__", zxv_bind(itself, sleep));
   return sleep;
 }
 
@@ -574,7 +580,8 @@ static Value gather(Value loop, Value args) {
   require_loop(loop);
   for (size_t i = 0; i < n; i++) {
     Value item = zx_get(args, i);
-    if (!is_future(item) && !is_coroutine(item)) {
+    if (!is_future(item) && !is_coroutine(item) &&
+        (!is_object(item) || py_absent(zx_get(item, "__await__")))) {
       py_throw("TypeError",
                "An asyncio.Future, a coroutine or an awaitable is required");
     }
