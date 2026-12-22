@@ -3,8 +3,8 @@
 /* Python floats are objects with an identity of their own. Packages written in
  * other languages expect plain numbers. Everything that leaves Python passes
  * send(), everything that comes back passes receive(). A list, dictionary or
- * record that holds floats or callbacks is represented by one lasting copy, and
- * changes the package makes to it during a call are carried back. */
+ * record that holds floats or callbacks is represented by one lasting copy. Both
+ * are brought to the same state whenever the value crosses and after each call. */
 
 enum { DEEPEST = 200 };
 
@@ -47,13 +47,6 @@ static int known(Value context, Value value) {
 static int boxed(Value value) {
   return zxv_value_type(value) == ZXV_OBJECT &&
          zxv_equal(zx_get(value, "$python_float"), zx_bool(1));
-}
-
-/* A box and the number that stands for it, nan and -0 included. */
-static int stands_for(Value box, Value number) {
-  Value own = zxv_method0(box, "valueOf");
-  return zxv_same(own, number) ||
-         (zxv_is_number(number) && !zxv_equal(own, own) && !zxv_equal(number, number));
 }
 
 enum { NO_CONTAINER, LIST, DICTIONARY, RECORD };
@@ -142,6 +135,7 @@ static int carries(Value context, Value value, Value seen, int owned, int depth)
 }
 
 static Value send(Value context, Value value, Value seen, int owned);
+static void synchronize(Value context, Value value, Value copy, Value seen);
 static Value receive(Value context, Value value);
 
 static Value send_result(Value context, Value result) {
@@ -178,10 +172,6 @@ static Value outgoing(Value context, Value function) {
   return view;
 }
 
-static Value send_member(Value context, Value value, Value seen, int owned) {
-  return scalar(value) ? value : send(context, value, seen, owned);
-}
-
 static Value send(Value context, Value value, Value seen, int owned) {
   if (boxed(value)) {
     return zxv_method0(value, "valueOf");
@@ -200,9 +190,6 @@ static Value send(Value context, Value value, Value seen, int owned) {
     return value;
   }
   Value copy = lookup(context, "sent", value);
-  if (zxv_truth(zxv_method1(seen, "has", value))) {
-    return present(copy) ? copy : value;
-  }
   if (!present(copy)) {
     if (!carries(context, value, zxv_undefined(), owned, 0)) {
       return value;
@@ -213,13 +200,50 @@ static Value send(Value context, Value value, Value seen, int owned) {
     remember(context, "sent", value, copy);
     remember(context, "origin", copy, value);
   }
-  zxv_method1(seen, "add", value);
-  owned = known(context, value);
-  Value items = members(context, value, kind);
-  int length = zx_length(items);
+  synchronize(context, value, copy, seen);
+  return copy;
+}
+
+/* The members of a container in a row, keys before their values. */
+static Value flat(Value context, Value value, int kind) {
   if (kind == LIST) {
-    zxv_splice(copy, 0, zx_length(copy), zx_array());
-  } else if (kind == DICTIONARY) {
+    return zxv_range(value, 0, zx_length(value));
+  }
+  Value items = members(context, value, kind), row = zx_array();
+  int length = zx_length(items);
+  for (int i = 0; i < length; i++) {
+    Value item = zx_get(items, i);
+    zxv_append(row, kind == RECORD ? item : zx_get(item, 0));
+    zxv_append(row, kind == RECORD ? zx_get(value, item) : zx_get(item, 1));
+  }
+  return row;
+}
+
+static int alike(Value a, Value b) {
+  return zxv_same(a, b) ||
+         (zxv_is_number(a) && zxv_is_number(b) && !zxv_equal(a, a) && !zxv_equal(b, b));
+}
+
+static int rows_alike(Value a, Value b) {
+  int length = zx_length(a);
+  if (length != zx_length(b)) {
+    return 0;
+  }
+  for (int i = 0; i < length; i++) {
+    if (!alike(zx_get(a, i), zx_get(b, i))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void fill(Value copy, Value row, int kind) {
+  int length = zx_length(row);
+  if (kind == LIST) {
+    zxv_splice(copy, 0, zx_length(copy), row);
+    return;
+  }
+  if (kind == DICTIONARY) {
     zxv_method0(copy, "clear");
   } else {
     Value old = zxv_keys(copy);
@@ -227,81 +251,41 @@ static Value send(Value context, Value value, Value seen, int owned) {
       zxv_delete_property(copy, zx_get(old, i));
     }
   }
-  for (int i = 0; i < length; i++) {
-    Value item = zx_get(items, i);
-    if (kind == LIST) {
-      zxv_append(copy, send_member(context, item, seen, owned));
-    } else if (kind == DICTIONARY) {
-      zxv_method2(copy, "set", send_member(context, zx_get(item, 0), seen, owned),
-                  send_member(context, zx_get(item, 1), seen, owned));
+  for (int i = 0; i < length; i += 2) {
+    if (kind == DICTIONARY) {
+      zxv_method2(copy, "set", zx_get(row, i), zx_get(row, i + 1));
     } else {
-      zx_set(copy, item, send_member(context, zx_get(value, item), seen, owned));
+      zx_set(copy, zx_get(row, i), zx_get(row, i + 1));
     }
   }
-  return copy;
 }
 
-static void settle(Value context, Value value, Value copy, Value seen);
-
-/* Whether the package left a member alone. Members of containers settle too. */
-static int untouched(Value context, Value old, Value now, Value seen) {
-  if (zxv_same(old, now)) {
-    return 1;
-  }
-  if (scalar(old)) {
-    return zxv_is_number(old) && zxv_is_number(now) && !zxv_equal(old, old) &&
-           !zxv_equal(now, now);
-  }
-  if (boxed(old)) {
-    return stands_for(old, now);
-  }
-  if (!reference(old) || !reference(now)) {
-    return 0;
-  }
-  if (zxv_same(lookup(context, "raw", old), now)) {
-    return 1;
-  }
-  if (!zxv_same(lookup(context, "sent", old), now)) {
-    return 0;
-  }
-  if (!callable(old)) {
-    settle(context, old, now, seen);
-  }
-  return 1;
-}
-
-static void settle(Value context, Value value, Value copy, Value seen) {
-  if (zxv_truth(zxv_method1(seen, "has", value))) {
-    return;
-  }
-  zxv_method1(seen, "add", value);
-  int kind = container(context, value);
+/* Give VALUE the members of THEIRS, the package's row. OURS is what VALUE looks
+ * like to a package, so members that still agree keep their Python objects. */
+static void adopt(Value context, Value value, Value ours, Value theirs, int kind) {
+  int length = zx_length(theirs), before = zx_length(ours);
   if (kind == LIST) {
-    int length = zx_length(copy), before = zx_length(value);
     if (before > length) {
       zxv_splice(value, length, before - length, zx_array());
       before = length;
     }
     for (int i = 0; i < length; i++) {
-      Value now = zx_get(copy, i);
+      Value now = zx_get(theirs, i);
       if (i >= before) {
         zxv_append(value, receive(context, now));
-      } else if (!untouched(context, zx_get(value, i), now, seen)) {
+      } else if (!alike(zx_get(ours, i), now)) {
         zx_set(value, i, receive(context, now));
       }
     }
     return;
   }
-  /* Keys that are floats or tuples have another form in the copy. */
-  Value items = members(context, value, kind), kept = zxv_new_set(zx_array());
-  for (int i = 0; i < zx_length(items); i++) {
-    Value item = zx_get(items, i);
-    Value key = kind == RECORD ? item : zx_get(item, 0);
-    Value old = kind == RECORD ? zx_get(value, item) : zx_get(item, 1);
-    Value name = scalar(key) ? key : send(context, key, zxv_new_set(zx_array()), 0);
-    int has = kind == RECORD ? zxv_index(zxv_keys(copy), name, 0) >= 0
-                             : zxv_truth(zxv_method1(copy, "has", name));
-    if (!has) {
+  Value left = zxv_new_map(zx_array()), row = flat(context, value, kind);
+  for (int i = 0; i < length; i += 2) {
+    zxv_method2(left, "set", zx_get(theirs, i), zx_get(theirs, i + 1));
+  }
+  for (int i = 0; i < before; i += 2) {
+    Value name = zx_get(ours, i), key = zx_get(row, i);
+    if (!zxv_truth(zxv_method1(left, "has", name))) {
       if (kind == RECORD) {
         zxv_delete_property(value, key);
       } else {
@@ -309,29 +293,92 @@ static void settle(Value context, Value value, Value copy, Value seen) {
       }
       continue;
     }
-    zxv_method1(kept, "add", name);
-    Value now = kind == RECORD ? zx_get(copy, name) : zxv_method1(copy, "get", name);
-    if (!untouched(context, old, now, seen)) {
-      now = receive(context, now);
-      if (kind == RECORD) {
-        zx_set(value, key, now);
-      } else {
-        zxv_method2(value, "set", key, now);
-      }
-    }
-  }
-  items = members(context, copy, kind);
-  for (int i = 0; i < zx_length(items); i++) {
-    Value item = zx_get(items, i);
-    Value key = kind == RECORD ? item : zx_get(item, 0);
-    if (zxv_truth(zxv_method1(kept, "has", key))) {
+    Value now = zxv_method1(left, "get", name);
+    zxv_method1(left, "delete", name);
+    if (alike(zx_get(ours, i + 1), now)) {
       continue;
     }
     if (kind == RECORD) {
-      zx_set(value, key, receive(context, zx_get(copy, key)));
+      zx_set(value, key, receive(context, now));
     } else {
-      zxv_method2(value, "set", receive(context, key),
-                  receive(context, zx_get(item, 1)));
+      zxv_method2(value, "set", key, receive(context, now));
+    }
+  }
+  Value added = zxv_call1(zx_get(context, "entries"), left);
+  for (int i = 0; i < zx_length(added); i++) {
+    Value pair = zx_get(added, i);
+    Value key = receive(context, zx_get(pair, 0)),
+          now = receive(context, zx_get(pair, 1));
+    if (kind == RECORD) {
+      zx_set(value, key, now);
+    } else {
+      zxv_method2(value, "set", key, now);
+    }
+  }
+}
+
+/* Python's container and the package's copy change independently. Compare both
+ * with the state they last agreed on and bring the older one up to date. */
+static void synchronize(Value context, Value value, Value copy, Value seen) {
+  if (zxv_truth(zxv_method1(seen, "has", value))) {
+    return;
+  }
+  zxv_method1(seen, "add", value);
+  int kind = container(context, value), owned = known(context, value);
+  Value ours = flat(context, value, kind);
+  int length = zx_length(ours);
+  for (int i = 0; i < length; i++) {
+    Value item = zx_get(ours, i);
+    if (!scalar(item)) {
+      zx_set(ours, i, send(context, item, seen, owned));
+    }
+  }
+  Value agreed = lookup(context, "agreed", copy);
+  if (!present(agreed)) {
+    fill(copy, ours, kind);
+    remember(context, "agreed", copy, ours);
+    return;
+  }
+  Value theirs = kind == LIST ? copy : flat(context, copy, kind);
+  if (rows_alike(ours, theirs)) {
+    if (!rows_alike(ours, agreed)) {
+      remember(context, "agreed", copy, ours);
+    }
+    return;
+  }
+  if (rows_alike(theirs, agreed)) {
+    fill(copy, ours, kind);
+    remember(context, "agreed", copy, ours);
+  } else if (rows_alike(ours, agreed)) {
+    adopt(context, value, ours, theirs, kind);
+    remember(context, "agreed", copy,
+             kind == LIST ? flat(context, copy, kind) : theirs);
+  } else {
+    zxv_throw(zxv_type_error(
+        zx("Python and a package both changed the same list, dictionary or record")));
+  }
+}
+
+/* After a call only the package's side can bring news. What Python changed in a
+ * callback crosses with the next call. */
+static void collect(Value context, Value value, Value copy, Value seen) {
+  Value agreed = lookup(context, "agreed", copy);
+  int kind = container(context, value);
+  if (!rows_alike(kind == LIST ? copy : flat(context, copy, kind), agreed)) {
+    synchronize(context, value, copy, seen);
+    return;
+  }
+  int length = zx_length(agreed);
+  for (int i = 0; i < length; i++) {
+    Value item = zx_get(agreed, i);
+    if (scalar(item) || callable(item) || !reference(item) ||
+        zxv_truth(zxv_method1(seen, "has", item))) {
+      continue;
+    }
+    zxv_method1(seen, "add", item);
+    Value origin = lookup(context, "origin", item);
+    if (present(origin)) {
+      collect(context, origin, item, seen);
     }
   }
 }
@@ -370,7 +417,7 @@ static Value receive(Value context, Value value) {
   Value origin = lookup(context, "origin", value);
   if (present(origin)) {
     if (!callable(value)) {
-      settle(context, origin, value, zxv_new_set(zx_array()));
+      synchronize(context, origin, value, zxv_new_set(zx_array()));
     }
     return origin;
   }
@@ -405,7 +452,7 @@ static void finish(Value state) {
     Value old = zx_get(from, i);
     if (reference(old) && !callable(old) &&
         zxv_same(lookup(context, "sent", old), zx_get(sent, i))) {
-      settle(context, old, zx_get(sent, i), seen);
+      collect(context, old, zx_get(sent, i), seen);
     }
   }
 }
@@ -488,10 +535,11 @@ static Value boundary(Value state, Value args) {
     return api;
   }
   Value weak = zx_get(args, 0);
-  Value context = zxv_record("known", zxv_call0(weak), "views", zxv_call0(weak), "raw",
-                             zxv_call0(weak), "sent", zxv_call0(weak), "origin",
-                             zxv_call0(weak), "isMap", zx_get(args, 1), "entries",
-                             zx_get(args, 2), "plain", zxv_get_prototype(zx_object()));
+  Value context =
+      zxv_record("known", zxv_call0(weak), "views", zxv_call0(weak), "raw",
+                 zxv_call0(weak), "sent", zxv_call0(weak), "origin", zxv_call0(weak),
+                 "agreed", zxv_call0(weak), "isMap", zx_get(args, 1), "entries",
+                 zx_get(args, 2), "plain", zxv_get_prototype(zx_object()));
   api = zxv_record("known", zx_get(context, "known"), "receive",
                    zxv_bind(api_receive, context), "send", zxv_bind(api_send, context),
                    "target", zxv_bind(api_target, context), "method",
