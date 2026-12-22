@@ -233,6 +233,9 @@ static Value exception_types(Value cache, Value args) {
   define_exception(types, zx("UnicodeDecodeError"), zx("UnicodeError"), setup);
   define_exception(types, zx("UnicodeEncodeError"), zx("UnicodeError"), setup);
   define_exception(types, zx("UnicodeTranslateError"), zx("UnicodeError"), setup);
+  /* asyncio exports these; they aren't names of their own in Python. */
+  define_exception(types, zx("CancelledError"), zx("BaseException"), setup);
+  define_exception(types, zx("InvalidStateError"), zx("Exception"), setup);
   zx_set(types, "EnvironmentError", zx_get(types, "OSError"));
   zx_set(types, "IOError", zx_get(types, "OSError"));
   zx_set(cache, "types", types);

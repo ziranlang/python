@@ -13,6 +13,10 @@
     "ziran/records": "c9f28ef5fe50ebda06d7832f1b96cc21606f9640"
   },
   "entries": {
+    "asyncio": {
+      "source": "asyncio.c",
+      "kind": "library"
+    },
     "buffers": {
       "source": "buffers.c",
       "kind": "library"

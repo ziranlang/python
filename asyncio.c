@@ -1,0 +1,514 @@
+/* Python's asyncio on one loop, which runs one callback after another.
+ *
+ * Every callback waits for a delay of 0 ms. These delays end in order, and one
+ * ends only when no other work is ready. So whatever a task does up to its next
+ * wait happens within one callback, and tasks take turns as in CPython. */
+#include "py_args.h"
+#include "py_numeric.h"
+#include <zx.h>
+
+enum { PENDING, DONE, FAILED, CANCELLED };
+
+/* The longest delay of the runner. A longer sleep takes several. */
+#define LONGEST_DELAY 2147483647.0
+
+static Value cancel(Value self, Value message);
+static Value new_task(Value loop, Value coroutine, Value name);
+
+static Value error(const char *name, Value message) {
+  Value registry = zx_import("./exception_registry.c", "registry");
+  Value type = zx_get(zx_get(registry, "types"), name);
+  return py_absent(message) ? zxv_call0(type) : zxv_call1(type, message);
+}
+
+static int state_of(Value self) {
+  return (int)zx_number(zx_get(self, "$state"));
+}
+
+/* Callbacks: a call is a function and its two arguments. */
+
+static void run_call(Value call, Value ignored) {
+  (void)ignored;
+  zxv_call2(zx_get(call, 0), zx_get(call, 1), zx_get(call, 2));
+}
+
+static void call_soon(Value call) {
+  zxv_awaitable_react(zxv_delay(zx(0)), zxv_callback(run_call), zxv_callback(run_call),
+                      call);
+}
+
+/* Futures: the results that tasks, sleeps and gather wait for. */
+
+static void finish(Value self, int state, Value value) {
+  if (state_of(self) != PENDING) {
+    return;
+  }
+  Value callbacks = zx_get(self, "$callbacks");
+  zx_set(self, "$state", state);
+  zx_set(self, "$value", value);
+  zx_set(self, "$callbacks", zx_array());
+  for (int i = 0; i < zx_length(callbacks); i++) {
+    call_soon(zx_get(callbacks, i));
+  }
+}
+
+/* Continues the task that waited for a future, unless it was cancelled. */
+static void wake(Value wait, Value ignored) {
+  (void)ignored;
+  Value future = zx_get(wait, "future"), task = zx_get(wait, "task");
+  Value value = zx_get(future, "$value");
+  int state = state_of(future);
+  if (!py_absent(task)) {
+    zx_set(task, "$waiter", zx_null());
+    if (zx_truth(zx_get(task, "$must_cancel"))) {
+      zx_set(task, "$must_cancel", zx_bool(0));
+      if (state != CANCELLED) {
+        value = error("CancelledError", zx_get(task, "$message"));
+        state = CANCELLED;
+      }
+    }
+  }
+  zxv_call1(zx_get(wait, state == DONE ? "resolve" : "reject"), value);
+}
+
+/* `await` calls this as the "then" method. The program's current task waits. */
+static Value wait_for(Value self, Value args) {
+  Value resolve = zx_get(args, 0), reject = zx_get(args, 1);
+  int state = state_of(self);
+  if (state != PENDING) {
+    zxv_call1(state == DONE ? resolve : reject, zx_get(self, "$value"));
+    return zx_undefined();
+  }
+  Value task = zxv_async_get(zx_get(self, "$loop"));
+  if (zx_equal(task, self)) {
+    Value name = zx_get(self, "$name");
+    zxv_call1(reject, error("RuntimeError",
+                            zxv_concat(zx("Task cannot await on itself: "), name)));
+    return zx_undefined();
+  }
+  Value wait =
+      zx_props("future", self, "task", task, "resolve", resolve, "reject", reject);
+  zxv_append(zx_get(self, "$callbacks"),
+             zx_list(zxv_callback(wake), wait, zx_undefined()));
+  if (!py_absent(task)) {
+    zx_set(task, "$waiter", self);
+    if (zx_truth(zx_get(task, "$must_cancel")) &&
+        zx_truth(cancel(self, zx_get(task, "$message")))) {
+      zx_set(task, "$must_cancel", zx_bool(0));
+    }
+  }
+  return zx_undefined();
+}
+
+static Value is_done(Value self, Value args) {
+  (void)args;
+  return zx_bool(state_of(self) != PENDING);
+}
+
+static Value is_cancelled(Value self, Value args) {
+  (void)args;
+  return zx_bool(state_of(self) == CANCELLED);
+}
+
+static Value result(Value self, Value args) {
+  (void)args;
+  int state = state_of(self);
+  if (state == PENDING) {
+    zxv_throw(error("InvalidStateError", zx("Result is not set.")));
+  }
+  if (state != DONE) {
+    zxv_throw(zx_get(self, "$value"));
+  }
+  return zx_get(self, "$value");
+}
+
+static Value exception(Value self, Value args) {
+  (void)args;
+  int state = state_of(self);
+  if (state == PENDING) {
+    zxv_throw(error("InvalidStateError", zx("Exception is not set.")));
+  }
+  if (state == CANCELLED) {
+    zxv_throw(zx_get(self, "$value"));
+  }
+  return state == FAILED ? zx_get(self, "$value") : zx_null();
+}
+
+static void run_callback(Value callback, Value self) {
+  zxv_call1(callback, self);
+}
+
+static Value add_done_callback(Value self, Value args) {
+  Value call = zx_list(zxv_callback(run_callback), zx_get(args, 0), self);
+  if (state_of(self) == PENDING) {
+    zxv_append(zx_get(self, "$callbacks"), call);
+  } else {
+    call_soon(call);
+  }
+  return zx_null();
+}
+
+/* A task that waits passes the request on. Any other task gets the error as soon
+ * as it continues, and gather passes it on to everything it waits for. */
+static Value cancel(Value self, Value message) {
+  if (state_of(self) != PENDING) {
+    return zx_bool(0);
+  }
+  if (!py_absent(zx_get(self, "$coroutine"))) {
+    Value waiter = zx_get(self, "$waiter");
+    if (py_absent(waiter) || !zx_truth(cancel(waiter, message))) {
+      zx_set(self, "$must_cancel", zx_bool(1));
+      zx_set(self, "$message", message);
+    }
+    return zx_bool(1);
+  }
+  Value children = zx_get(self, "$children");
+  if (!py_absent(children)) {
+    int any = 0;
+    for (int i = 0; i < zx_length(children); i++) {
+      any |= zx_truth(cancel(zx_get(children, i), message));
+    }
+    if (any) {
+      zx_set(self, "$requested", zx_bool(1));
+    }
+    return zx_bool(any);
+  }
+  Value timer = zx_get(self, "$timer");
+  finish(self, CANCELLED, error("CancelledError", message));
+  if (!py_absent(timer)) {
+    zxv_awaitable_settle(timer, zx_undefined(), 0);
+  }
+  return zx_bool(1);
+}
+
+static Value cancel_method(Value self, Value args) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  return cancel(self, py_arg(args, n, 0, kw, "msg", zx_null()));
+}
+
+static Value new_future(Value loop) {
+  Value self = zx_props("$loop", loop, "$state", PENDING, "$callbacks", zx_array());
+  zx_set(self, "then", zxv_bind(wait_for, self));
+  zx_set(self, "done", zxv_bind(is_done, self));
+  zx_set(self, "cancelled", zxv_bind(is_cancelled, self));
+  zx_set(self, "result", zxv_bind(result, self));
+  zx_set(self, "exception", zxv_bind(exception, self));
+  zx_set(self, "add_done_callback", zxv_bind(add_done_callback, self));
+  zx_set(self, "cancel", zxv_bind(cancel_method, self));
+  return self;
+}
+
+/* Tasks: the loop keeps those that aren't finished in a list, oldest first. */
+
+static void end_task(Value self, int state, Value value) {
+  Value loop = zx_get(self, "$loop");
+  Value before = zx_get(self, "$before"), after = zx_get(self, "$after");
+  zx_set(py_absent(before) ? loop : before, "$after", after);
+  zx_set(py_absent(after) ? loop : after, "$before", before);
+  finish(self, state, value);
+}
+
+static Value returned(Value self, Value args) {
+  if (zx_truth(zx_get(self, "$must_cancel"))) {
+    end_task(self, CANCELLED, error("CancelledError", zx_get(self, "$message")));
+  } else {
+    end_task(self, DONE, zx_get(args, 0));
+  }
+  return zx_undefined();
+}
+
+static Value raised(Value self, Value args) {
+  Value value = zx_get(args, 0);
+  int stopped = !py_absent(value) && zx_equal(zx_get(value, "kind"), "CancelledError");
+  end_task(self, stopped ? CANCELLED : FAILED, value);
+  return zx_undefined();
+}
+
+static void start(Value self, Value ignored) {
+  (void)ignored;
+  if (zx_truth(zx_get(self, "$must_cancel"))) {
+    returned(self, zx_undefined());
+    return;
+  }
+  Value coroutine = zx_get(self, "$coroutine");
+  zxv_async_run(zx_get(self, "$loop"), self, zx_get(coroutine, "then"),
+                zx_list(zxv_bind(returned, self), zxv_bind(raised, self)));
+}
+
+static Value get_name(Value self, Value args) {
+  (void)args;
+  return zx_get(self, "$name");
+}
+
+static Value set_name(Value self, Value args) {
+  zx_set(self, "$name", zx_get(args, 0));
+  return zx_null();
+}
+
+static Value new_task(Value loop, Value coroutine, Value name) {
+  Value self = new_future(loop);
+  if (py_absent(name)) {
+    double number = zx_number(zx_get(loop, "$named")) + 1;
+    zx_set(loop, "$named", number);
+    name = zxv_concat(zx("Task-"), zxv_to_string(zx(number)));
+  }
+  zx_set(self, "$coroutine", coroutine);
+  zx_set(self, "$name", name);
+  zx_set(self, "get_name", zxv_bind(get_name, self));
+  zx_set(self, "set_name", zxv_bind(set_name, self));
+  Value last = zx_get(loop, "$before");
+  zx_set(self, "$before", last);
+  zx_set(py_absent(last) ? loop : last, "$after", self);
+  zx_set(loop, "$before", self);
+  call_soon(zx_list(zxv_callback(start), self, zx_undefined()));
+  return self;
+}
+
+static int is_object(Value value) {
+  return !py_absent(value) && zx_equal(zxv_typeof(value), "object");
+}
+
+static int is_future(Value value) {
+  return is_object(value) && !py_absent(zx_get(value, "$loop"));
+}
+
+static int is_coroutine(Value value) {
+  return is_object(value) && !is_future(value) &&
+         zx_equal(zxv_typeof(zx_get(value, "then")), "function");
+}
+
+static void require_loop(Value loop) {
+  if (!zx_truth(zx_get(loop, "$running"))) {
+    py_throw("RuntimeError", "no running event loop");
+  }
+}
+
+static Value create_task(Value loop, Value args) {
+  static const char *const names[] = {"coro", "name"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 1) {
+    py_throw("TypeError", "create_task() takes 1 positional argument");
+  }
+  py_validate_keywords(kw, n, names, 2);
+  Value coroutine = py_require_arg(args, n, 0, kw, "coro");
+  require_loop(loop);
+  if (!is_coroutine(coroutine)) {
+    py_throw("TypeError", "a coroutine was expected");
+  }
+  Value name = py_arg(args, n, 1, kw, "name", zx_null());
+  return new_task(loop, coroutine, name);
+}
+
+/* sleep */
+
+static void start_timer(Value self);
+
+static void timer_ended(Value self, Value ignored) {
+  (void)ignored;
+  if (zx_number(zx_get(self, "$left")) > 0 && state_of(self) == PENDING) {
+    start_timer(self);
+  } else {
+    finish(self, DONE, zx_get(self, "$result"));
+  }
+}
+
+static void start_timer(Value self) {
+  double left = zx_number(zx_get(self, "$left"));
+  double now = left < LONGEST_DELAY ? left : LONGEST_DELAY;
+  Value timer = zxv_delay(zx(now));
+  zx_set(self, "$left", left - now);
+  zx_set(self, "$timer", timer);
+  zxv_awaitable_react(timer, zxv_callback(timer_ended), zxv_callback(timer_ended),
+                      self);
+}
+
+static Value start_sleep(Value sleep, Value args) {
+  Value loop = zx_get(sleep, "$owner"), delay = zx_get(sleep, "$delay");
+  Value reject = zx_get(args, 1);
+  if (zx_truth(zx_get(sleep, "$used"))) {
+    zxv_call1(reject,
+              error("RuntimeError", zx("cannot reuse already awaited coroutine")));
+    return zx_undefined();
+  }
+  zx_set(sleep, "$used", zx_bool(1));
+  if (!py_is_real(delay)) {
+    zxv_call1(reject, error("TypeError", zx("sleep requires a number of seconds")));
+    return zx_undefined();
+  }
+  double seconds = zx_number(delay);
+  if (seconds != seconds) {
+    zxv_call1(reject, error("ValueError", zx("Invalid delay: NaN (not a number)")));
+    return zx_undefined();
+  }
+  Value self = new_future(loop);
+  zx_set(self, "$result", zx_get(sleep, "$result"));
+  if (seconds > 0) {
+    zx_set(self, "$left", seconds * 1000);
+    start_timer(self);
+    return wait_for(self, args);
+  }
+  /* The other tasks get one turn. There is nothing here that can be cancelled. */
+  zx_set(self, "$state", DONE);
+  zx_set(self, "$value", zx_get(sleep, "$result"));
+  call_soon(zx_list(zxv_callback(wake),
+                    zx_props("future", self, "task", zxv_async_get(loop), "resolve",
+                             zx_get(args, 0), "reject", reject),
+                    zx_undefined()));
+  return zx_undefined();
+}
+
+static Value sleep_for(Value loop, Value args) {
+  static const char *const names[] = {"delay", "result"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 2) {
+    py_throw("TypeError", "sleep() takes from 1 to 2 positional arguments");
+  }
+  py_validate_keywords(kw, n, names, 2);
+  Value sleep =
+      zx_props("$owner", loop, "$delay", py_require_arg(args, n, 0, kw, "delay"),
+               "$result", py_arg(args, n, 1, kw, "result", zx_null()));
+  zx_set(sleep, "then", zxv_bind(start_sleep, sleep));
+  return sleep;
+}
+
+/* gather */
+
+static void child_ended(Value outer, Value child) {
+  double left = zx_number(zx_get(outer, "$left")) - 1;
+  int keep = zx_truth(zx_get(outer, "$keep")), state = state_of(child);
+  zx_set(outer, "$left", left);
+  if (state != DONE && !keep) {
+    finish(outer, state == CANCELLED ? FAILED : state, zx_get(child, "$value"));
+    return;
+  }
+  if (left > 0 || state_of(outer) != PENDING) {
+    return;
+  }
+  if (zx_truth(zx_get(outer, "$requested"))) {
+    finish(outer, FAILED, error("CancelledError", zx_null()));
+    return;
+  }
+  Value children = zx_get(outer, "$children"), results = zx_array();
+  for (int i = 0; i < zx_length(children); i++) {
+    zxv_append(results, zx_get(zx_get(children, i), "$value"));
+  }
+  finish(outer, DONE, results);
+}
+
+/* Waits for FUTURES. KEEP puts errors into the list instead of raising the first. */
+static Value gather_futures(Value loop, Value futures, int keep) {
+  Value outer = new_future(loop), seen = zx_array();
+  zx_set(outer, "$keep", zx_bool(keep));
+  zx_set(outer, "$children", futures);
+  for (int i = 0; i < zx_length(futures); i++) {
+    Value child = zx_get(futures, i);
+    if (zx_equal(zx_get(child, "$outer"), outer)) {
+      continue;
+    }
+    zx_set(child, "$outer", outer);
+    zxv_append(seen, child);
+  }
+  zx_set(outer, "$left", zx_length(seen));
+  for (int i = 0; i < zx_length(seen); i++) {
+    Value child = zx_get(seen, i);
+    Value call = zx_list(zxv_callback(child_ended), outer, child);
+    if (state_of(child) == PENDING) {
+      zxv_append(zx_get(child, "$callbacks"), call);
+    } else {
+      call_soon(call);
+    }
+  }
+  if (!zx_length(seen)) {
+    finish(outer, DONE, zx_array());
+  }
+  return outer;
+}
+
+static Value gather(Value loop, Value args) {
+  static const char *const names[] = {"return_exceptions"};
+  Value kw, futures = zx_array();
+  size_t n = py_split_args(args, &kw);
+  py_validate_keywords(kw, 0, names, 1);
+  require_loop(loop);
+  for (size_t i = 0; i < n; i++) {
+    Value item = zx_get(args, i);
+    if (!is_future(item) && !is_coroutine(item)) {
+      py_throw("TypeError",
+               "An asyncio.Future, a coroutine or an awaitable is required");
+    }
+    int first = (int)zxv_index(args, item, 0);
+    zxv_append(futures, is_future(item)  ? item
+                        : first < (int)i ? zx_get(futures, first)
+                                         : new_task(loop, item, zx_null()));
+  }
+  return gather_futures(
+      loop, futures, zx_truth(py_arg(args, n, n, kw, "return_exceptions", zx_bool(0))));
+}
+
+/* run */
+
+static void end_run(Value run, Value ignored) {
+  (void)ignored;
+  Value task = zx_get(run, "task");
+  zx_set(zx_get(run, "loop"), "$running", zx_bool(0));
+  zxv_awaitable_settle(zx_get(run, "ended"), zx_get(task, "$value"),
+                       state_of(task) != DONE);
+}
+
+/* The tasks that are left when the main task ends are cancelled. */
+static void main_ended(Value run, Value ignored) {
+  Value loop = zx_get(run, "loop"), left = zx_array();
+  for (Value task = zx_get(loop, "$after"); !py_absent(task);
+       task = zx_get(task, "$after")) {
+    zxv_append(left, task);
+  }
+  for (int i = 0; i < zx_length(left); i++) {
+    cancel(zx_get(left, i), zx_null());
+  }
+  if (!zx_length(left)) {
+    end_run(run, ignored);
+    return;
+  }
+  zxv_append(zx_get(gather_futures(loop, left, 1), "$callbacks"),
+             zx_list(zxv_callback(end_run), run, zx_undefined()));
+}
+
+static Value run_main(Value loop, Value args) {
+  static const char *const names[] = {"main", "debug", "loop_factory"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 1) {
+    py_throw("TypeError", "run() takes 1 positional argument");
+  }
+  py_validate_keywords(kw, n, names, 3);
+  Value coroutine = py_require_arg(args, n, 0, kw, "main");
+  if (zx_truth(zx_get(loop, "$running"))) {
+    py_throw("RuntimeError",
+             "asyncio.run() cannot be called from a running event loop");
+  }
+  if (!is_coroutine(coroutine)) {
+    py_throw("ValueError", "a coroutine was expected");
+  }
+  zx_set(loop, "$running", zx_bool(1));
+  Value task = new_task(loop, coroutine, zx_null()), ended = zxv_awaitable_new();
+  zxv_append(zx_get(task, "$callbacks"),
+             zx_list(zxv_callback(main_ended),
+                     zx_props("loop", loop, "task", task, "ended", ended),
+                     zx_undefined()));
+  return ended;
+}
+
+static void zx_module_init(void) {
+  Value loop = zx_props("$named", 0);
+  Value errors = zx_get(zx_import("./exception_registry.c", "registry"), "types");
+  zxv_export("run", zxv_bind(run_main, loop));
+  zxv_export("sleep", zxv_bind(sleep_for, loop));
+  zxv_export("gather", zxv_bind(gather, loop));
+  zxv_export("create_task", zxv_bind(create_task, loop));
+  zxv_export("CancelledError", zx_get(errors, "CancelledError"));
+  zxv_export("InvalidStateError", zx_get(errors, "InvalidStateError"));
+  zxv_export("TimeoutError", zx_get(errors, "TimeoutError"));
+}
