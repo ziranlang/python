@@ -107,6 +107,7 @@
       "exception_registry.c",
       "typed_import.c",
       "edge.c",
+      "printable.c",
       "py_common.h",
       "py_args.h",
       "py_slice.h",
