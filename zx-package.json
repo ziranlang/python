@@ -146,6 +146,17 @@
     "opcode-metadata-source.json",
     "OPCODE_METADATA.md",
     "opcode-behavior-source.json",
+    "library/difflib.py",
+    "library/traceback.py",
+    "library/unittest/__init__.py",
+    "library/unittest/case.py",
+    "library/unittest/loader.py",
+    "library/unittest/main.py",
+    "library/unittest/result.py",
+    "library/unittest/runner.py",
+    "library/unittest/signals.py",
+    "library/unittest/suite.py",
+    "library/unittest/util.py",
     "library/warnings.py"
   ]
 }
