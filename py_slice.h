@@ -10,7 +10,7 @@ static inline long long py_slice_integer(zx_value value) {
   if (!zxv_is_number(value) || py_is_float(value)) {
     zx_value conversion = zxv_get(value, zxv_string("__index__"));
     if (zxv_equal(zxv_typeof(conversion), zxv_string("function"))) {
-      value = zxv_call0(conversion);
+      value = zxv_method0(value, "__index__");
     }
     if (zxv_equal(zxv_typeof(value), zxv_string("boolean"))) {
       return zxv_truth(value) ? 1 : 0;
@@ -107,7 +107,7 @@ static zx_value py_slice_indices(zx_value bounds, zx_value args) {
   if (!zxv_is_number(length) && !zxv_equal(zxv_typeof(length), zxv_string("boolean"))) {
     zx_value conversion = zxv_get(length, zxv_string("__index__"));
     if (zxv_equal(zxv_typeof(conversion), zxv_string("function"))) {
-      length = zxv_call0(conversion);
+      length = zxv_method0(length, "__index__");
     }
   }
   double number = zxv_as_number(length);

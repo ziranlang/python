@@ -64,19 +64,19 @@ static Value key_equal(Value context, Value args) {
   int reflected = rcall && !zx_equal(lt, rt) && subtype(rt, lt);
   Value ni = zx_get(context, "notimplemented"), truth = zx_get(context, "truth");
   if (reflected) {
-    Value result = zxv_call1(rm, left);
+    Value result = zx_method(right, "__eq__", left);
     if (!zx_equal(result, ni)) {
       return zxv_call1(truth, result);
     }
   }
   if (lcall) {
-    Value result = zxv_call1(lm, right);
+    Value result = zx_method(left, "__eq__", right);
     if (!zx_equal(result, ni)) {
       return zxv_call1(truth, result);
     }
   }
   if (rcall && !reflected) {
-    Value result = zxv_call1(rm, left);
+    Value result = zx_method(right, "__eq__", left);
     if (!zx_equal(result, ni)) {
       return zxv_call1(truth, result);
     }
@@ -201,12 +201,17 @@ static Value start_iteration(Value self, Value source) {
   return result;
 }
 
+static Value call_next(Value it, Value args) {
+  (void)args;
+  return zx_method(it, "__next__");
+}
+
 static Value step(Value it) {
   if (zx_equal(zxv_typeof(zx_get(it, "next")), "function")) {
     return zx_method(it, "next");
   }
   if (zx_equal(zxv_typeof(zx_get(it, "__next__")), "function")) {
-    Value result = zxv_protect(zx_get(it, "__next__"));
+    Value result = zxv_protect(zxv_bind(call_next, it));
     if (zx_truth(zx_get(result, 0))) {
       return zx_props("done", zx_bool(0), "value", zx_get(result, 1));
     }

@@ -74,7 +74,7 @@ static Value step(Value iterator, Value error, Value stopped) {
                   : zx_list(zx_get(result, "done"), zx_get(result, "value"));
   }
   if (python) {
-    return zx_list(0, zxv_call0(zx_get(iterator, "__next__")));
+    return zx_list(0, zx_method(iterator, "__next__"));
   }
   Value result = zxv_call_this(zx_get(iterator, "next"), iterator, zx_list(zx_null()));
   return zx_list(zx_get(result, "done"), zx_get(result, "value"));
@@ -143,7 +143,7 @@ static Value awaitable(Value value) {
       return target;
     }
     if (callable(method)) {
-      Value iterator = zxv_call0(method);
+      Value iterator = zx_method(value, "__await__");
       if (!py_absent(iterator) && zx_truth(zx_get(iterator, "$awaits"))) {
         return awaitable(iterator);
       }

@@ -17,7 +17,7 @@ static double integer(Value value, int long_argument) {
     if (!zx_equal(zxv_typeof(method), "function")) {
       py_throw("TypeError", "object cannot be interpreted as an integer");
     }
-    value = zxv_call0(method);
+    value = zx_method(value, "__index__");
   }
   if (zx_equal(zxv_typeof(value), "bigint")) {
     char *text = py_cstr(value, NULL);

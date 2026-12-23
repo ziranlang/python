@@ -111,12 +111,12 @@ static int py_is_subtype(zx_value child, zx_value parent) {
   return 0;
 }
 
-/* The answer of METHOD, or -1 when there is none or it returns NotImplemented. */
-static int py_ask_equal(zx_value method, zx_value other) {
-  if (!py_is_function(method)) {
+/* What __eq__ of VALUE answers, or -1 when it has none or returns NotImplemented. */
+static int py_ask_equal(zx_value value, zx_value other) {
+  if (!py_is_function(zxv_get(value, zxv_string("__eq__")))) {
     return -1;
   }
-  zx_value answer = zxv_call1(method, other);
+  zx_value answer = zxv_method1(value, "__eq__", other);
   return zxv_equal(py_type_name(answer), zxv_string("NotImplementedType"))
              ? -1
              : py_truth(answer);
@@ -149,12 +149,12 @@ static int py_equal(zx_value left, zx_value right) {
   zx_value other_type = zxv_get(right, zxv_string("$type"));
   /* A subclass on the right answers first. */
   int reflected = !zxv_equal(type, other_type) && py_is_subtype(other_type, type);
-  int answer = reflected ? py_ask_equal(other, left) : -1;
+  int answer = reflected ? py_ask_equal(right, left) : -1;
   if (answer < 0) {
-    answer = py_ask_equal(own, right);
+    answer = py_ask_equal(left, right);
   }
   if (answer < 0 && !reflected) {
-    answer = py_ask_equal(other, left);
+    answer = py_ask_equal(right, left);
   }
   if (answer >= 0) {
     return answer;

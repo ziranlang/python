@@ -239,7 +239,7 @@ static int py_truth(zx_value value) {
   }
   zx_value method = zxv_get(value, zxv_string("__bool__"));
   if (zxv_equal(zxv_typeof(method), zxv_string("function"))) {
-    zx_value result = zxv_call0(method);
+    zx_value result = zxv_method0(value, "__bool__");
     if (!zxv_equal(zxv_typeof(result), zxv_string("boolean"))) {
       py_throw_val("TypeError",
                    zxv_concat(zxv_string("__bool__ should return bool, returned "),
@@ -252,12 +252,12 @@ static int py_truth(zx_value value) {
   }
   method = zxv_get(value, zxv_string("__len__"));
   if (zxv_equal(zxv_typeof(method), zxv_string("function"))) {
-    zx_value size = zxv_call0(method);
+    zx_value size = zxv_method0(value, "__len__");
     if (!zxv_is_number(size) && !zxv_equal(zxv_typeof(size), zxv_string("boolean"))) {
       zx_value index =
           py_absent(size) ? zxv_undefined() : zxv_get(size, zxv_string("__index__"));
       if (zxv_equal(zxv_typeof(index), zxv_string("function"))) {
-        size = zxv_call0(index);
+        size = zxv_method0(size, "__index__");
       }
     }
     double number = zxv_as_number(size);

@@ -28,6 +28,31 @@ static Value construct_group(Value types, Value args) {
       args);
 }
 
+/* OSError and the errors that Python derives from it. */
+static int system_error(Value name) {
+  static const char *const names[] = {
+      "OSError",           "FileNotFoundError",      "FileExistsError",
+      "PermissionError",   "IsADirectoryError",      "NotADirectoryError",
+      "TimeoutError",      "ConnectionError",        "BrokenPipeError",
+      "InterruptedError",  "ConnectionRefusedError", "ConnectionResetError",
+      "BlockingIOError",   "ConnectionAbortedError", "ChildProcessError",
+      "ProcessLookupError"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (zx_equal(name, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static Value system_error_text(Value error, Value args) {
+  (void)args;
+  Value file = zx_get(error, "filename");
+  Value text = zx_join("[Errno ", zxv_to_string(zx_get(error, "errno")), "] ",
+                       zxv_to_string(zx_get(error, "strerror")));
+  return zxv_is_string(file) ? zx_join(text, ": '", file, "'") : text;
+}
+
 static Value construct(Value name, Value args) {
   Value values = py_tuple_from_array(zxv_range(args, 0, zxv_length(args)));
   int n = (int)zx_length(values);
@@ -40,6 +65,13 @@ static Value construct(Value name, Value args) {
   zx_set(result, "__context__", zx_null());
   zx_set(result, "__suppress_context__", zx_bool(0));
   zx_set(result, "__traceback__", zx_null());
+  if (n > 1 && n < 6 && system_error(name)) {
+    zx_set(result, "errno", message);
+    zx_set(result, "strerror", zx_get(values, 1));
+    zx_set(result, "filename", n > 2 ? zx_get(values, 2) : zx_null());
+    zx_set(result, "args", py_tuple_from_array(zxv_range(args, 0, 2)));
+    zx_set(result, "__str__", zxv_bind(system_error_text, result));
+  }
   if (zx_equal(name, "StopIteration")) {
     zx_set(result, "value", n ? message : zx_null());
   }
