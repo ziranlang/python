@@ -62,37 +62,40 @@ static size_t points_before(zx_value text, size_t end) {
 
 static zx_value text_operand(zx_value value, const char *method, int number) {
   if (!zxv_is_string(value)) {
-    char message[96];
-    snprintf(message, sizeof message, "%s() argument %d must be str, not ", method,
-             number);
     zx_value name = py_absent(value) ? zxv_string("None") : py_type_name(value);
-    py_throw_val("TypeError", zxv_concat(zxv_string(message), name));
+    py_throw_val("TypeError", zx_join(method, "() argument ", py_digits(number),
+                                      " must be str, not ", name));
   }
   return input_text(value);
 }
 
-static void positional(const char *method, size_t count, size_t least, size_t most,
-                       zx_value kw) {
-  char message[128];
+static void positional_named(zx_value method, size_t count, size_t least, size_t most,
+                             zx_value kw) {
   if (!py_absent(kw) && zxv_length(zxv_keys(kw))) {
-    snprintf(message, sizeof message, "str.%s() takes no keyword arguments", method);
-    py_throw("TypeError", message);
+    py_throw_val("TypeError", zx_join("str.", method, "() takes no keyword arguments"));
   }
   if (count >= least && count <= most) {
     return;
   }
+  zx_value given = py_digits((double)count);
   if (most == 0) {
-    snprintf(message, sizeof message, "str.%s() takes no arguments (%zu given)", method,
-             count);
-  } else if (least == 1 && most == 1) {
-    snprintf(message, sizeof message, "str.%s() takes exactly one argument (%zu given)",
-             method, count);
-  } else {
-    snprintf(message, sizeof message, "%s expected at %s %zu argument%s, got %zu",
-             method, count < least ? "least" : "most", count < least ? least : most,
-             (count < least ? least : most) == 1 ? "" : "s", count);
+    py_throw_val("TypeError",
+                 zx_join("str.", method, "() takes no arguments (", given, " given)"));
   }
-  py_throw("TypeError", message);
+  if (least == 1 && most == 1) {
+    py_throw_val("TypeError", zx_join("str.", method, "() takes exactly one argument (",
+                                      given, " given)"));
+  }
+  size_t bound = count < least ? least : most;
+  py_throw_val("TypeError",
+               zx_join(method, " expected at ", count < least ? "least " : "most ",
+                       py_digits((double)bound), " argument", bound == 1 ? "" : "s",
+                       ", got ", given));
+}
+
+static void positional(const char *method, size_t count, size_t least, size_t most,
+                       zx_value kw) {
+  positional_named(zxv_string(method), count, least, most, kw);
 }
 
 enum { FIND, RFIND, INDEX, RINDEX, COUNT };
@@ -154,9 +157,7 @@ static zx_value strip(zx_value text, zx_value args, size_t count, zx_value kw, i
   positional(name, count, 0, 1, kw);
   zx_value chars = count ? zxv_get(args, zxv_number(0)) : zxv_null();
   if (!py_absent(chars) && !zxv_is_string(chars)) {
-    char message[48];
-    snprintf(message, sizeof message, "%s arg must be None or str", name);
-    py_throw("TypeError", message);
+    py_throw_val("TypeError", zx_join(name, " arg must be None or str"));
   }
   chars = input_text(chars);
   int blanks = py_absent(chars);
@@ -250,10 +251,8 @@ static zx_value remove_end(zx_value text, zx_value args, size_t count, zx_value 
   positional(name, count, 1, 1, kw);
   zx_value part = zxv_get(args, zxv_number(0));
   if (!zxv_is_string(part)) {
-    char message[64];
-    snprintf(message, sizeof message, "%s() argument must be str, not ", name);
     zx_value type = py_absent(part) ? zxv_string("None") : py_type_name(part);
-    py_throw_val("TypeError", zxv_concat(zxv_string(message), type));
+    py_throw_val("TypeError", zx_join(name, "() argument must be str, not ", type));
   }
   part = input_text(part);
   size_t length = (size_t)zxv_length(text), width = (size_t)zxv_length(part);
@@ -289,10 +288,10 @@ static zx_value justify(zx_value text, zx_value args, size_t count, zx_value kw,
     fill = input_text(fill);
     if (point_count(fill) != 1) {
       if (binary) {
-        char message[96];
-        snprintf(message, sizeof message,
-                 "%s() argument 2 must be a byte string of length 1, not bytes", name);
-        py_throw("TypeError", message);
+        py_throw_val(
+            "TypeError",
+            zx_join(name,
+                    "() argument 2 must be a byte string of length 1, not bytes"));
       }
       py_throw("TypeError", "The fill character must be exactly one character long");
     }

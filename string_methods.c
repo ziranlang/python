@@ -1,4 +1,5 @@
 #include "py_slice.h"
+#include <zx.h>
 
 /* ZX byte strings carry UTF-8. Normalize only strings at the API boundary,
  * leaving optional values, tuples and receiver objects untouched. */
@@ -131,10 +132,9 @@ static zx_value split(zx_value text, zx_value args, size_t count, zx_value kw, i
                       int binary) {
   static const char *const names[] = {"sep", "maxsplit"};
   if (count > 2) {
-    char message[64];
-    snprintf(message, sizeof message, "%s() takes at most 2 arguments (%zu given)",
-             back ? "rsplit" : "split", count);
-    py_throw("TypeError", message);
+    py_throw_val("TypeError",
+                 zx_join(back ? "rsplit" : "split", "() takes at most 2 arguments (",
+                         py_digits((double)count), " given)"));
   }
   py_validate_keywords(kw, count, names, 2);
   zx_value separator = py_arg(args, count, 0, kw, "sep", zxv_null());
@@ -240,11 +240,9 @@ static zx_value replace(zx_value text, zx_value args, size_t count, zx_value kw)
 static int endpoint(zx_value text, zx_value part, const char *name, size_t first,
                     size_t end, int suffix) {
   if (!zxv_is_string(part)) {
-    char message[80];
-    snprintf(message, sizeof message,
-             "%s first arg must be str or a tuple of str, not ", name);
     zx_value type = py_absent(part) ? zxv_string("NoneType") : py_type_name(part);
-    py_throw_val("TypeError", zxv_concat(zxv_string(message), type));
+    py_throw_val("TypeError",
+                 zx_join(name, " first arg must be str or a tuple of str, not ", type));
   }
   part = input_text(part);
   size_t width = point_count(part), after;
@@ -326,10 +324,9 @@ static zx_value method(zx_value context, zx_value args) {
   if (NAMED("expandtabs")) {
     return expandtabs(text, operands, count, kw);
   }
-  char label[32];
-  snprintf(label, sizeof label, "%s", zxv_utf8(name));
-  positional(label, count, 0, 0, kw);
-  return label[0] == 'i' ? ascii_class(text, name) : ascii_case(text, name);
+  positional_named(name, count, 0, 0, kw);
+  return zxv_char_code(name, 0) == 'i' ? ascii_class(text, name)
+                                       : ascii_case(text, name);
 #undef NAMED
 }
 

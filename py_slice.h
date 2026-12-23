@@ -98,10 +98,10 @@ static zx_value py_slice_indices(zx_value bounds, zx_value args) {
     py_throw("TypeError", "slice.indices() takes no keyword arguments");
   }
   if (count != 1) {
-    char message[96];
-    snprintf(message, sizeof(message),
-             "slice.indices() takes exactly one argument (%zu given)", count);
-    py_throw("TypeError", message);
+    zx_value given = zxv_concat(py_digits((double)count), zxv_string(" given)"));
+    py_throw_val(
+        "TypeError",
+        zxv_concat(zxv_string("slice.indices() takes exactly one argument ("), given));
   }
   zx_value length = zxv_get(args, zxv_number(0));
   if (!zxv_is_number(length) && !zxv_equal(zxv_typeof(length), zxv_string("boolean"))) {

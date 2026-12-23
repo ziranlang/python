@@ -1,6 +1,5 @@
 #include "../math/digits.h"
 #include <math.h>
-#include <stdio.h>
 #include <string.h>
 #include <ziran_value.h>
 
@@ -31,8 +30,7 @@ static size_t fixed(char *text, size_t at, const char *digits, int n, int k) {
   return at;
 }
 
-static size_t scientific(char *text, size_t at, size_t capacity, const char *digits,
-                         int n, int k) {
+static size_t scientific(char *text, size_t at, const char *digits, int n, int k) {
   text[at++] = digits[0];
   if (n > 1) {
     text[at++] = '.';
@@ -40,9 +38,15 @@ static size_t scientific(char *text, size_t at, size_t capacity, const char *dig
     at += (size_t)(n - 1);
   }
   int exponent = k - 1;
-  int written = snprintf(text + at, capacity - at, "e%c%02d", exponent < 0 ? '-' : '+',
-                         exponent < 0 ? -exponent : exponent);
-  return at + (size_t)written;
+  text[at++] = 'e';
+  text[at++] = exponent < 0 ? '-' : '+';
+  exponent = exponent < 0 ? -exponent : exponent;
+  if (exponent >= 100) {
+    text[at++] = (char)('0' + exponent / 100);
+  }
+  text[at++] = (char)('0' + exponent / 10 % 10);
+  text[at++] = (char)('0' + exponent % 10);
+  return at;
 }
 
 static zx_value repr(zx_value value) {
@@ -69,7 +73,7 @@ static zx_value repr(zx_value value) {
   int k;
   int n = ziran_shortest_digits(fabs(x), digits, &k);
   at = k > -4 && k <= 16 ? fixed(text, at, digits, n, k)
-                         : scientific(text, at, sizeof text, digits, n, k);
+                         : scientific(text, at, digits, n, k);
   text[at] = 0;
   return zxv_string(text);
 }

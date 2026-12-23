@@ -2,6 +2,7 @@
 #define ZIRAN_PY_ARGS_H
 
 /* Argument validation and exceptions do not require buffers or iteration. */
+#include <math.h>
 #include <stddef.h>
 #include "py_values.h"
 
@@ -18,6 +19,24 @@ static void py_throw(const char *kind, const char *message) {
 
 static void py_throw_val(const char *kind, zx_value message) {
   py_throw_values(zxv_string(kind), message);
+}
+
+/* The decimal digits of a whole number, for a message. */
+static zx_value py_digits(double value) {
+  char text[24];
+  size_t at = sizeof text;
+  int negative = value < 0;
+  value = negative ? -value : value;
+  text[--at] = 0;
+  do {
+    double rest = floor(value / 10);
+    text[--at] = (char)('0' + (int)(value - rest * 10));
+    value = rest;
+  } while (value > 0 && at > 1);
+  if (negative) {
+    text[--at] = '-';
+  }
+  return zxv_string(text + at);
 }
 
 static size_t py_split_args(zx_value args, zx_value *kw_out) {
