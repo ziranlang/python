@@ -1,8 +1,13 @@
 /* CPython 3.13 exception families. Keep class identity stable within a ZX
    module, including the IOError and EnvironmentError aliases. */
 #include "py_values.h"
-#include "py_json_error.h"
+#include "py_args.h"
 #include <zx.h>
+
+/* Only the json module makes these errors. It brings the function for it, so that no
+ * other program carries a JSON scanner. */
+static Value json_decode_error;
+static int json_decode_error_known;
 
 static Value construct(Value name, Value args);
 static int matches(Value types, Value obj, Value target);
@@ -29,16 +34,10 @@ static Value construct(Value name, Value args) {
   Value message = n ? zx_get(values, 0) : zx("");
   Value result = zx_props("kind", name, "message", message, "args", values);
   if (zx_equal(name, "JSONDecodeError")) {
-    Value kw;
-    size_t count = py_split_args(args, &kw);
-    const char *names[] = {"msg", "doc", "pos"};
-    if (count > 3) {
-      py_throw("TypeError", "JSONDecodeError takes three arguments");
-    }
-    py_validate_keywords(kw, count, names, 3);
-    result = py_json_error(py_require_arg(args, count, 0, kw, "msg"),
-                           py_require_arg(args, count, 1, kw, "doc"),
-                           py_require_arg(args, count, 2, kw, "pos"));
+    result = zxv_invoke_values(json_decode_error_known
+                                   ? json_decode_error
+                                   : zx_import("./json_errors.c", "decode_error"),
+                               args);
   }
   zx_set(result, "__cause__", zx_null());
   zx_set(result, "__context__", zx_null());
@@ -269,16 +268,18 @@ static Value check_type(Value cache, Value args) {
                  matches(exception_types(cache, args), obj, zx_get(args, 1)));
 }
 
-static Value json_error(Value context, Value args) {
+static Value use_json(Value context, Value args) {
   (void)context;
-  Value doc = zx_get(args, 0);
-  return py_json_diagnostic(doc, zx_json_scan(doc));
+  json_decode_error = zx_get(args, 0);
+  json_decode_error_known = 1;
+  return zx_null();
 }
 
 static void zx_module_init(void) {
   Value cache = zx_object();
   Value registry = zx_props("matches", zxv_bind(check_type, cache), "json_error",
-                            zxv_bind(json_error, zx_null()));
+                            zx_import("./json_errors.c", "explain"), "use_json",
+                            zxv_bind(use_json, zx_null()));
   zxv_define_property(registry, zx("types"),
                       zx_props("get", zxv_bind(exception_types, cache)));
   zxv_export("registry", registry);

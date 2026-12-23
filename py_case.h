@@ -4,14 +4,13 @@
 #include <ziran_value.h>
 
 /* str.upper() and str.lower(): Unicode default case conversion from the
- * shared text core. Include this only where a module converts case, so other
- * images do not carry the case tables. */
+ * core, which has the tables. */
 static zx_value py_upper(zx_value text) {
-  return zxv_call1(zxv_import("ziran/text/casing.c", "uppercase"), text);
+  return zxv_method0(text, "toUpperCase");
 }
 
 static zx_value py_lower(zx_value text) {
-  return zxv_call1(zxv_import("ziran/text/casing.c", "lowercase"), text);
+  return zxv_method0(text, "toLowerCase");
 }
 
 #endif

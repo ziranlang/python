@@ -65,6 +65,14 @@
       "source": "format.c",
       "kind": "library"
     },
+    "json_errors": {
+      "source": "json_errors.c",
+      "kind": "library"
+    },
+    "strings": {
+      "source": "strings.c",
+      "kind": "library"
+    },
     "string_methods": {
       "source": "string_methods.c",
       "kind": "library"
@@ -120,6 +128,7 @@
       "py_equal.h",
       "py_index.h",
       "text_methods.h",
+      "text_points.h",
       "py_numeric.h"
     ]
   },
