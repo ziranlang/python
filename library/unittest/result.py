@@ -233,7 +233,8 @@ class TestResult(object):
         return ret
 
     def _is_relevant_tb_level(self, tb):
-        return '__unittest' in tb.tb_frame.f_globals
+        # Functions of a library aren't in a traceback.
+        return False
 
     def _remove_unittest_tb_frames(self, tb):
         '''Truncates usercode tb at the first unittest frame.

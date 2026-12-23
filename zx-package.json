@@ -81,6 +81,10 @@
       "source": "floats.c",
       "kind": "library"
     },
+    "frames": {
+      "source": "frames.c",
+      "kind": "library"
+    },
     "system": {
       "source": "system.c",
       "kind": "library"

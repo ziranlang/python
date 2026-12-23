@@ -9,6 +9,10 @@
 static Value json_decode_error;
 static int json_decode_error_known;
 
+/* A program that reads tracebacks sees every error when it is made. */
+static Value watcher;
+static int watched;
+
 static Value construct(Value name, Value args);
 static int matches(Value types, Value obj, Value target);
 
@@ -47,15 +51,46 @@ static int system_error(Value name) {
 
 static Value system_error_text(Value error, Value args) {
   (void)args;
-  Value file = zx_get(error, "filename");
+  Value file = zx_get(error, "filename"), other = zx_get(error, "filename2");
   Value text = zx_join("[Errno ", zxv_to_string(zx_get(error, "errno")), "] ",
                        zxv_to_string(zx_get(error, "strerror")));
-  return zxv_is_string(file) ? zx_join(text, ": '", file, "'") : text;
+  if (!zxv_is_string(file)) {
+    return text;
+  }
+  text = zx_join(text, ": '", file, "'");
+  return zxv_is_string(other) ? zx_join(text, " -> '", other, "'") : text;
+}
+
+/* OSError(errno, text) makes the class that stands for the number, or NULL. */
+static const char *numbered_error(double number) {
+  static const struct {
+    int number;
+    const char *name;
+  } known[] = {{1, "PermissionError"},        {2, "FileNotFoundError"},
+               {3, "ProcessLookupError"},     {4, "InterruptedError"},
+               {10, "ChildProcessError"},     {11, "BlockingIOError"},
+               {13, "PermissionError"},       {17, "FileExistsError"},
+               {20, "NotADirectoryError"},    {21, "IsADirectoryError"},
+               {32, "BrokenPipeError"},       {103, "ConnectionAbortedError"},
+               {104, "ConnectionResetError"}, {108, "BrokenPipeError"},
+               {110, "TimeoutError"},         {111, "ConnectionRefusedError"},
+               {114, "BlockingIOError"},      {115, "BlockingIOError"}};
+
+  for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+    if (known[i].number == number) {
+      return known[i].name;
+    }
+  }
+  return NULL;
 }
 
 static Value construct(Value name, Value args) {
   Value values = py_tuple_from_array(zxv_range(args, 0, zxv_length(args)));
   int n = (int)zx_length(values);
+  if (n > 1 && n < 6 && zx_equal(name, "OSError") && zxv_is_number(zx_get(args, 0))) {
+    const char *known = numbered_error(zx_number(zx_get(args, 0)));
+    name = known ? zx(known) : name;
+  }
   Value message = n ? zx_get(values, 0) : zx("");
   Value result = zx_props("kind", name, "message", message, "args", values);
   if (json_decode_error_known && zx_equal(name, "JSONDecodeError")) {
@@ -65,12 +100,16 @@ static Value construct(Value name, Value args) {
   zx_set(result, "__context__", zx_null());
   zx_set(result, "__suppress_context__", zx_bool(0));
   zx_set(result, "__traceback__", zx_null());
-  if (n > 1 && n < 6 && system_error(name)) {
-    zx_set(result, "errno", message);
-    zx_set(result, "strerror", zx_get(values, 1));
-    zx_set(result, "filename", n > 2 ? zx_get(values, 2) : zx_null());
-    zx_set(result, "args", py_tuple_from_array(zxv_range(args, 0, 2)));
-    zx_set(result, "__str__", zxv_bind(system_error_text, result));
+  if (system_error(name)) {
+    int whole = n > 1 && n < 6;
+    zx_set(result, "errno", whole ? message : zx_null());
+    zx_set(result, "strerror", whole ? zx_get(values, 1) : zx_null());
+    zx_set(result, "filename", whole && n > 2 ? zx_get(values, 2) : zx_null());
+    if (whole) {
+      zx_set(result, "filename2", n > 4 ? zx_get(values, 4) : zx_null());
+      zx_set(result, "args", py_tuple_from_array(zxv_range(args, 0, 2)));
+      zx_set(result, "__str__", zxv_bind(system_error_text, result));
+    }
   }
   if (zx_equal(name, "StopIteration")) {
     zx_set(result, "value", n ? message : zx_null());
@@ -87,6 +126,9 @@ static Value construct(Value name, Value args) {
     zx_set(result, "$group", zx_bool(1));
     zx_set(result, "exceptions",
            py_tuple_from_array(zxv_range(members, 0, zxv_length(members))));
+  }
+  if (watched) {
+    zxv_call1(watcher, result);
   }
   return result;
 }
@@ -304,10 +346,18 @@ static Value use_json(Value context, Value args) {
   return zx_null();
 }
 
+static Value watch(Value context, Value args) {
+  (void)context;
+  watcher = zx_get(args, 0);
+  watched = 1;
+  return zx_null();
+}
+
 static void zx_module_init(void) {
   Value cache = zx_object();
-  Value registry = zx_props("matches", zxv_bind(check_type, cache), "use_json",
-                            zxv_bind(use_json, zx_null()));
+  Value registry =
+      zx_props("matches", zxv_bind(check_type, cache), "use_json",
+               zxv_bind(use_json, zx_null()), "watch", zxv_bind(watch, zx_null()));
   zxv_define_property(registry, zx("types"),
                       zx_props("get", zxv_bind(exception_types, cache)));
   zxv_export("registry", registry);
