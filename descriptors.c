@@ -64,8 +64,8 @@ static Value method_ctor(Value kind, Value args) {
   zx_set(result, "$descriptor", kind);
   zx_set(result, "__func__", fn);
   zx_set(result, "__wrapped__", fn);
-  const char *names[] = {"__name__", "__qualname__",    "__module__",
-                         "__doc__",  "__annotations__", "__type_params__"};
+  const char *names[] = {"__name__",        "__qualname__",    "__module__", "__doc__",
+                         "__annotations__", "__type_params__", "$function"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     Value value = zx_get(fn, names[i]);
     if (!zx_equal(value, zx_undefined())) {
