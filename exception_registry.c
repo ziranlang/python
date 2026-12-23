@@ -33,11 +33,8 @@ static Value construct(Value name, Value args) {
   int n = (int)zx_length(values);
   Value message = n ? zx_get(values, 0) : zx("");
   Value result = zx_props("kind", name, "message", message, "args", values);
-  if (zx_equal(name, "JSONDecodeError")) {
-    result = zxv_invoke_values(json_decode_error_known
-                                   ? json_decode_error
-                                   : zx_import("./json_errors.c", "decode_error"),
-                               args);
+  if (json_decode_error_known && zx_equal(name, "JSONDecodeError")) {
+    result = zxv_invoke_values(json_decode_error, args);
   }
   zx_set(result, "__cause__", zx_null());
   zx_set(result, "__context__", zx_null());
@@ -277,8 +274,7 @@ static Value use_json(Value context, Value args) {
 
 static void zx_module_init(void) {
   Value cache = zx_object();
-  Value registry = zx_props("matches", zxv_bind(check_type, cache), "json_error",
-                            zx_import("./json_errors.c", "explain"), "use_json",
+  Value registry = zx_props("matches", zxv_bind(check_type, cache), "use_json",
                             zxv_bind(use_json, zx_null()));
   zxv_define_property(registry, zx("types"),
                       zx_props("get", zxv_bind(exception_types, cache)));
