@@ -20,13 +20,14 @@ static long long whole(zx_value value) {
   return py_slice_integer(value);
 }
 
-/* A low surrogate that ends a pair isn't the start of a code point. */
+/* A low surrogate that ends a pair isn't the start of a code point, nor is the mark
+ * that py_string_character puts behind a high one. */
 static int boundary(zx_value text, long long at) {
   if (at <= 0 || at >= (long long)zxv_length(text)) {
     return 1;
   }
   unsigned c = (unsigned)zxv_char_code(text, (double)at);
-  if (c < 0xdc00 || c > 0xdfff) {
+  if ((c < 0xdc00 || c > 0xdfff) && c != 0xffff) {
     return 1;
   }
   c = (unsigned)zxv_char_code(text, (double)(at - 1));
@@ -172,8 +173,7 @@ static zx_value strip(zx_value text, zx_value args, size_t count, zx_value kw, i
   }
   while ((side & 2) && end > first) {
     size_t at = end - 1;
-    while (at > first && (!boundary(text, (long long)at) ||
-                          zxv_char_code(text, (double)at) == 0xffff)) {
+    while (at > first && !boundary(text, (long long)at)) {
       at--;
     }
     size_t next = at;
