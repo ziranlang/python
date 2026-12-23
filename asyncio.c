@@ -6,6 +6,7 @@
 #include "py_args.h"
 #include "py_numeric.h"
 #include "py_text.h"
+#include <stdio.h>
 #include <zx.h>
 
 enum { PENDING, DONE, FAILED, CANCELLED };
@@ -90,12 +91,73 @@ static void finish(Value self, int state, Value value) {
   }
 }
 
+/* Somebody has the error of the task SELF now, so it isn't lost. */
+static void mark_retrieved(Value self) {
+  if (state_of(self) == FAILED) {
+    zx_set(self, "$retrieved", zx_bool(1));
+  }
+}
+
+/* The tasks of FAILED whose error nobody has asked for. */
+static Value never_retrieved(Value failed) {
+  Value left = zx_array();
+  for (int i = 0; i < zx_length(failed); i++) {
+    if (!zx_truth(zx_get(zx_get(failed, i), "$retrieved"))) {
+      zxv_append(left, zx_get(failed, i));
+    }
+  }
+  return left;
+}
+
+static void add_failed(Value loop, Value task) {
+  enum { SOME = 32 };
+
+  Value failed = zx_get(loop, "$failed");
+  if (zx_length(failed) >= SOME * 2 && zx_length(failed) % SOME == 0) {
+    failed = never_retrieved(failed);
+    zx_set(loop, "$failed", failed);
+  }
+  zxv_append(failed, task);
+}
+
+static Value error_line(Value value) {
+  Value kind = zx_get(value, "kind"), message = zx_get(value, "message");
+  if (py_absent(kind)) {
+    kind = zx_get(value, "name"); /* An error of another language. */
+  }
+  Value line = py_absent(kind) ? zx("Exception") : kind;
+  if (py_absent(message) || (zxv_is_string(message) && !zx_length(message))) {
+    return line;
+  }
+  return zxv_concat(
+      zxv_concat(line, zx(": ")),
+      zxv_is_string(message) && !zx_equal(kind, "KeyError") ? message : shown(message));
+}
+
+/* CPython says this when it frees such a task. Here it is said when the loop ends. */
+static void report_failed(Value loop) {
+  Value lost = never_retrieved(zx_get(loop, "$failed"));
+  zx_set(loop, "$failed", zx_array());
+  for (int i = 0; i < zx_length(lost); i++) {
+    Value task = zx_get(lost, i);
+    Value text = zxv_concat(zx("Task exception was never retrieved\nfuture: "
+                               "<Task finished name='"),
+                            zxv_to_string(zx_get(task, "$name")));
+    text = zxv_concat(text, zx("'>\n"));
+    text = zxv_concat(text, error_line(zx_get(task, "$value")));
+    char *bytes = py_cstr(zxv_concat(text, zx("\n")), NULL);
+    fputs(bytes, stderr);
+    free(bytes);
+  }
+}
+
 /* Continues the task that waited for a future, unless it was cancelled. */
 static void wake(Value wait, Value ignored) {
   (void)ignored;
   Value future = zx_get(wait, "future"), task = zx_get(wait, "task");
   Value value = zx_get(future, "$value");
   int state = state_of(future);
+  mark_retrieved(future);
   if (!py_absent(task)) {
     zx_set(task, "$waiter", zx_null());
     if (zx_truth(zx_get(task, "$must_cancel"))) {
@@ -115,6 +177,7 @@ static Value wait_for(Value self, Value args) {
   Value resolve = zx_get(args, 0), reject = zx_get(args, 1);
   int state = state_of(self);
   if (state != PENDING) {
+    mark_retrieved(self);
     zxv_call1(state == DONE ? resolve : reject, zx_get(self, "$value"));
     return zx_undefined();
   }
@@ -155,6 +218,7 @@ static Value result(Value self, Value args) {
   if (state == PENDING) {
     zxv_throw(error("InvalidStateError", zx("Result is not set.")));
   }
+  mark_retrieved(self);
   if (state != DONE) {
     zxv_throw(zx_get(self, "$value"));
   }
@@ -167,6 +231,7 @@ static Value exception(Value self, Value args) {
   if (state == PENDING) {
     zxv_throw(error("InvalidStateError", zx("Exception is not set.")));
   }
+  mark_retrieved(self);
   if (state == CANCELLED) {
     zxv_throw(zx_get(self, "$value"));
   }
@@ -275,6 +340,9 @@ static void returned(Value self, Value value) {
 
 static void raised(Value self, Value value) {
   int stopped = !py_absent(value) && zx_equal(zx_get(value, "kind"), "CancelledError");
+  if (!stopped) {
+    add_failed(zx_get(self, "$loop"), self);
+  }
   end_task(self, stopped ? CANCELLED : FAILED, value);
 }
 
@@ -360,8 +428,18 @@ static Value uncancel(Value self, Value args) {
   return zx(left);
 }
 
+static void ignore(Value unused, Value value) {
+  (void)unused;
+  (void)value;
+}
+
 static Value new_task(Value loop, Value coroutine, Value name) {
   Value self = new_future(loop);
+  if (is_promise(coroutine)) {
+    /* The task takes its error, but only once the task runs. */
+    zxv_awaitable_react(coroutine, zxv_callback(ignore), zxv_callback(ignore),
+                        zx_undefined());
+  }
   if (py_absent(name)) {
     double number = zx_number(zx_get(loop, "$named")) + 1;
     zx_set(loop, "$named", number);
@@ -520,6 +598,7 @@ static void child_ended(Value outer, Value child) {
   double left = zx_number(zx_get(outer, "$left")) - 1;
   int keep = zx_truth(zx_get(outer, "$keep")), state = state_of(child);
   zx_set(outer, "$left", left);
+  mark_retrieved(child);
   if (state != DONE && !keep) {
     finish(outer, state == CANCELLED ? FAILED : state, zx_get(child, "$value"));
     return;
@@ -599,7 +678,9 @@ static Value gather(Value loop, Value args) {
 static void end_run(Value run, Value ignored) {
   (void)ignored;
   Value task = zx_get(run, "task");
+  mark_retrieved(task);
   zx_set(zx_get(run, "loop"), "$running", zx_bool(0));
+  report_failed(zx_get(run, "loop"));
   zxv_awaitable_settle(zx_get(run, "ended"), zx_get(task, "$value"),
                        state_of(task) != DONE);
 }
@@ -657,7 +738,7 @@ static Value current_task(Value loop, Value args) {
 }
 
 static void zx_module_init(void) {
-  Value loop = zx_props("$named", 0);
+  Value loop = zx_props("$named", 0, "$failed", zx_array());
   Value errors = zx_get(zx_import("./exception_registry.c", "registry"), "types");
   zxv_export("run", zxv_bind(run_main, loop));
   zxv_export("sleep", zxv_bind(sleep_for, loop));
