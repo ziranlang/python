@@ -145,6 +145,7 @@
     "COMPAT_PICKLE.md",
     "opcode-metadata-source.json",
     "OPCODE_METADATA.md",
-    "opcode-behavior-source.json"
+    "opcode-behavior-source.json",
+    "library/warnings.py"
   ]
 }
