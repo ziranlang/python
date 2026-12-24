@@ -37,6 +37,9 @@ static zx_value ordinal(zx_value context, zx_value args) {
     if (at == (size_t)zxv_length(text)) {
       return zxv_number((double)cp);
     }
+    py_throw_val("TypeError",
+                 zx_join("ord() expected a character, but string of length ",
+                         zxv_to_string(zx((double)point_count(text))), " found"));
   }
   py_throw("TypeError", "ord() expected a character");
   return zxv_null();

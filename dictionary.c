@@ -240,6 +240,11 @@ static Value start_iteration(Value self, Value source) {
   return result;
 }
 
+static Value start_pair(Value request, Value args) {
+  (void)args;
+  return start_iteration(zx_get(request, 0), zx_get(request, 1));
+}
+
 static Value call_next(Value it, Value args) {
   (void)args;
   return zx_method(it, "__next__");
@@ -333,7 +338,14 @@ static void merge(Value self, Value source) {
     if (mapping) {
       value = zxv_call2(zx_get(self, "$getitem"), source, key);
     } else {
-      Value pair = start_iteration(self, key), sequence = zx_array();
+      Value started = zxv_protect(zxv_bind(start_pair, zx_list(self, key))),
+            sequence = zx_array();
+      if (!zx_truth(zx_get(started, 0))) {
+        py_throw_values(zx("TypeError"),
+                        zx_join("cannot convert dictionary update sequence element #",
+                                zxv_to_string(zx((double)index)), " to a sequence"));
+      }
+      Value pair = zx_get(started, 1);
       for (;;) {
         Value current = step(pair);
         if (zx_truth(zx_get(current, "done"))) {
@@ -342,8 +354,11 @@ static void merge(Value self, Value source) {
         zx_method(sequence, "push", zx_get(current, "value"));
       }
       if (!zx_equal(zx_length(sequence), 2)) {
-        py_throw_values(zx("ValueError"),
-                        zx("dictionary update sequence element has invalid length"));
+        py_throw_values(
+            zx("ValueError"),
+            zx_join("dictionary update sequence element #", zxv_to_string(zx((double)index)),
+                    " has length ", zxv_to_string(zx((double)zx_length(sequence))),
+                    "; 2 is required"));
       }
       key = zx_get(sequence, 0);
       value = zx_get(sequence, 1);
