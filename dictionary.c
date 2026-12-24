@@ -117,11 +117,47 @@ static Value sync_native(Value self, Value args) {
       } else if (!zx_equal(zx_get(entry, "key"), key)) {
         zx_method(native, "delete", key);
         key = zx_get(entry, "key");
+        if (!zxv_is_string(key) && !zxv_is_number(key)) {
+          zx_set(native, "$plainKeys", zx_bool(0));
+        }
         zx_method(native, "set", key, value);
       }
       zx_method(seen, "set", key, entry);
     }
     zx_set(entry, "value", value);
+  }
+  /* A key the program deleted and wrote again sits at its new place in the Map
+     while the table kept the old entry. When the live entries no longer follow
+     the Map's order, the table takes the Map's order. */
+  Value native_order = zx_array();
+  Value it2 = zx_method(native, "entries");
+  for (;;) {
+    Value current = zx_method(it2, "next");
+    if (zx_truth(zx_get(current, "done"))) {
+      break;
+    }
+    Value entry = zx_method(seen, "get", zx_get(zx_get(current, "value"), 0));
+    if (!py_absent(entry) && zx_truth(zx_get(entry, "live"))) {
+      zx_method(native_order, "push", entry);
+    }
+  }
+  int agree = 1;
+  size_t live = 0;
+  for (size_t i = 0; i < (size_t)zx_length(order); i++) {
+    Value entry = zx_get(order, i);
+    if (!zx_truth(zx_get(entry, "live"))) {
+      continue;
+    }
+    if (!zx_equal(entry, zx_get(native_order, live++))) {
+      agree = 0;
+      break;
+    }
+  }
+  if (agree && live != (size_t)zx_length(native_order)) {
+    agree = 0;
+  }
+  if (!agree) {
+    zx_set(table, "order", native_order);
   }
   /* Equality and hashing may run caller code that writes the Map again. Then
      the next access compares once more. */
@@ -162,6 +198,9 @@ static void mirror_assignment(Value self, Value result, Value key, Value value) 
   Value before = zxv_table_changes(native);
   if (zx_truth(zx_get(result, "found"))) {
     key = zx_get(result, "key");
+  }
+  if (!zxv_is_string(key) && !zxv_is_number(key)) {
+    zx_set(native, "$plainKeys", zx_bool(0));
   }
   zx_method(native, "set", key, value);
   zx_method(zx_get(self, "$native_entries"), "set", key, zx_get(result, "entry"));
@@ -352,9 +391,29 @@ static size_t positional(Value args, Value name, size_t minimum, size_t maximum)
   return n;
 }
 
+/* A key the Map holds itself, and a Map that took no key whose equality is
+   its own: the Map answers the point reads and writes itself, and the table
+   catches up when a whole-view read needs it. */
+static int plain_map(Value self, Value key) {
+  Value native = zx_get(self, "$native"), marked;
+  if (py_absent(native) || (!zxv_is_string(key) && !zxv_is_number(key))) {
+    return 0;
+  }
+  marked = zx_get(native, "$plainKeys");
+  return py_absent(marked) || zx_truth(marked);
+}
+
 static Value getitem(Value self, Value args) {
   positional(args, zx("getitem"), 1, 1);
   Value key = zx_get(args, 0);
+  if (plain_map(self, key)) {
+    Value native = zx_get(self, "$native");
+    if (zx_truth(zx_method(native, "has", key))) {
+      return zx_method(native, "get", key);
+    }
+    py_throw_values(zx("KeyError"), key);
+    return zx_null();
+  }
   return required(km_lookup(table_of(self), key), key);
 }
 
@@ -367,13 +426,25 @@ static Value setitem(Value self, Value args) {
 static Value delitem(Value self, Value args) {
   positional(args, zx("delitem"), 1, 1);
   Value key = zx_get(args, 0);
+  if (plain_map(self, key)) {
+    Value native = zx_get(self, "$native");
+    if (!zx_truth(zx_method(native, "has", key))) {
+      py_throw_values(zx("KeyError"), key);
+    }
+    zx_method(native, "delete", key);
+    return zx_null();
+  }
   required(erase(self, key), key);
   return zx_null();
 }
 
 static Value contains(Value self, Value args) {
   positional(args, zx("contains"), 1, 1);
-  return zx_get(km_lookup(table_of(self), zx_get(args, 0)), "found");
+  Value key = zx_get(args, 0);
+  if (plain_map(self, key)) {
+    return zx_bool(zx_truth(zx_method(zx_get(self, "$native"), "has", key)));
+  }
+  return zx_get(km_lookup(table_of(self), key), "found");
 }
 
 static Value length(Value self, Value args) {
@@ -383,7 +454,15 @@ static Value length(Value self, Value args) {
 
 static Value get(Value self, Value args) {
   positional(args, zx("get"), 1, 2);
-  Value result = km_lookup(table_of(self), zx_get(args, 0));
+  Value key = zx_get(args, 0);
+  if (plain_map(self, key)) {
+    Value native = zx_get(self, "$native");
+    if (zx_truth(zx_method(native, "has", key))) {
+      return zx_method(native, "get", key);
+    }
+    return zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
+  }
+  Value result = km_lookup(table_of(self), key);
   return zx_truth(zx_get(result, "found")) ? zx_get(result, "value")
          : zx_length(args) > 1             ? zx_get(args, 1)
                                            : zx_null();
@@ -391,14 +470,36 @@ static Value get(Value self, Value args) {
 
 static Value setdefault(Value self, Value args) {
   positional(args, zx("setdefault"), 1, 2);
-  Value value = zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
-  Value result = assign(self, zx_get(args, 0), value, 1);
+  Value key = zx_get(args, 0), value = zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
+  if (plain_map(self, key)) {
+    Value native = zx_get(self, "$native");
+    if (zx_truth(zx_method(native, "has", key))) {
+      return zx_method(native, "get", key);
+    }
+    zx_method(native, "set", key, value);
+    return value;
+  }
+  Value result = assign(self, key, value, 1);
   return zx_truth(zx_get(result, "found")) ? zx_get(result, "value") : value;
 }
 
 static Value pop(Value self, Value args) {
   positional(args, zx("pop"), 1, 2);
-  Value key = zx_get(args, 0), table = table_of(self);
+  Value key = zx_get(args, 0);
+  if (plain_map(self, key)) {
+    Value native = zx_get(self, "$native");
+    if (zx_truth(zx_method(native, "has", key))) {
+      Value value = zx_method(native, "get", key);
+      zx_method(native, "delete", key);
+      return value;
+    }
+    if (zx_length(args) > 1) {
+      return zx_get(args, 1);
+    }
+    py_throw_values(zx("KeyError"), key);
+    return zx_null();
+  }
+  Value table = table_of(self);
   Value result =
       zx_truth(zx_get(table, "size")) ? erase(self, key) : km_result(zx_undefined());
   if (!zx_truth(zx_get(result, "found")) && zx_length(args) > 1) {
@@ -867,6 +968,9 @@ static Value mapping(Value context, Value args) {
       continue;
     }
     Value key = zx_get(entry, "key");
+    if (!zxv_is_string(key) && !zxv_is_number(key)) {
+      zx_set(native, "$plainKeys", zx_bool(0));
+    }
     zx_method(native, "set", key, zx_get(entry, "value"));
     zx_method(seen, "set", key, entry);
   }
