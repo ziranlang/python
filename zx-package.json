@@ -161,6 +161,9 @@
     "library/unittest/signals.py",
     "library/unittest/suite.py",
     "library/unittest/util.py",
+    "library/unittest/mock.py",
+    "library/weakref.py",
+    "library/inspect.py",
     "library/warnings.py"
   ]
 }
