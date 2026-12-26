@@ -21,7 +21,7 @@ static Value checked_byte(Value value) {
 
 static int length(Value self) {
   if (zx_truth(zx_get(self, "$released"))) {
-    py_throw("ValueError", "operation on released memoryview");
+    py_throw("ValueError", "operation forbidden on released memoryview object");
   }
   return (int)zx_number(zx_get(self, "$count"));
 }
@@ -49,7 +49,7 @@ static Value read_byte(Value self, Value args) {
 
 static Value write_byte(Value self, Value args) {
   int at = position(self, integer(zx_get(args, 0)));
-  if (zx_truth(zx_get(self, "readonly"))) {
+  if (zx_truth(zx_get(self, "$readonly"))) {
     py_throw("TypeError", "cannot modify read-only memory");
   }
   zx_set(zx_get(self, "$data"), at, checked_byte(zx_get(args, 1)));
@@ -89,27 +89,27 @@ static Value enter(Value self, Value args) {
 static Value release(Value self, Value args) {
   (void)args;
   if (!zx_truth(zx_get(self, "$released"))) {
-    Value owner = zx_get(self, "obj");
+    Value owner = zx_get(self, "$owner");
     if (zx_truth(zx_get(owner, "$buffer"))) {
       zx_set(owner, "$exports", zx_number(zx_get(owner, "$exports")) - 1);
     }
     zx_set(self, "$released", zx_bool(1));
     zx_set(self, "$data", zx_null());
-    zx_set(self, "obj", zx_null());
+    zx_set(self, "$owner", zx_null());
   }
   return zx_null();
 }
 
-static Value view(Value owner, int start, double stride, int n);
+static Value view(Value owner, int start, double stride, int n, int readonly);
 static Value wrap_array(Value data);
 
 static Value slice(Value self, Value args) {
   ZxRange range = py_slice_plan(args, length(self));
   int lo = (int)range.first, count = (int)range.count;
   if (zx_truth(zx_get(self, "$view"))) {
-    Value part = view(
-        zx_get(self, "obj"), count ? position(self, lo) : 0,
-        count > 1 ? (double)range.step * zx_number(zx_get(self, "$stride")) : 1, count);
+    Value part = view(zx_get(self, "$owner"), count ? position(self, lo) : 0,
+                      (double)range.step * zx_number(zx_get(self, "$stride")), count,
+                      zx_truth(zx_get(self, "$readonly")));
     zx_set(part, "$type", zx_get(self, "$type"));
     return part;
   }
@@ -141,18 +141,81 @@ static Value wrap_array(Value data) {
   return self;
 }
 
-static Value view(Value owner, int start, double stride, int n) {
+/* Reuse the exporter's storage and the slice planner. Even an empty view
+ * exposes its actual stride, and a read-only alias still pins a bytearray. */
+static Value alias_view(Value self, int readonly) {
+  int count = length(self);
+  Value alias = view(zx_get(self, "$owner"), zx_number(zx_get(self, "$start")),
+                     zx_number(zx_get(self, "$stride")), count,
+                     readonly || zx_truth(zx_get(self, "$readonly")));
+  zx_set(alias, "$type", zx_get(self, "$type"));
+  return alias;
+}
+
+static Value to_readonly(Value self, Value args) {
+  Value keywords;
+  size_t n = py_split_args(args, &keywords);
+  if (!py_absent(keywords) && zx_length(zxv_keys(keywords))) {
+    py_throw("TypeError", "memoryview.toreadonly() takes no keyword arguments");
+  }
+  if (n) {
+    py_throw_val("TypeError", zx_join("memoryview.toreadonly() takes no arguments (",
+                                      py_digits(n), " given)"));
+  }
+  return alias_view(self, 1);
+}
+
+static Value view_attribute(Value context, Value args) {
+  (void)args;
+  Value self = zx_get(context, 0), key = zx_get(context, 1);
+  int count = length(self);
+  if (zx_equal(key, "obj")) {
+    return zx_get(self, "$owner");
+  }
+  if (zx_equal(key, "readonly")) {
+    return zx_get(self, "$readonly");
+  }
+  if (zx_equal(key, "format")) {
+    return zx("B");
+  }
+  if (zx_equal(key, "itemsize") || zx_equal(key, "ndim")) {
+    return zx(1);
+  }
+  if (zx_equal(key, "nbytes")) {
+    return zx(count);
+  }
+  if (zx_equal(key, "shape")) {
+    return py_tuple_from_array(zx_list(count));
+  }
+  if (zx_equal(key, "suboffsets")) {
+    return py_tuple_from_array(zxv_array());
+  }
+  Value stride = zx_get(self, "$stride");
+  if (zx_equal(key, "strides")) {
+    return py_tuple_from_array(zx_list(stride));
+  }
+  /* C and Fortran order coincide for a one-dimensional byte view. */
+  return zx_bool(count == 1 || zx_number(stride) == 1);
+}
+
+static Value view(Value owner, int start, double stride, int n, int readonly) {
   int writable = zx_truth(zx_get(owner, "$buffer"));
   Value self = buffer(writable ? zx_get(owner, "$data") : owner, start, stride, n);
   if (writable) {
     zx_set(owner, "$exports", zx_number(zx_get(owner, "$exports")) + 1);
   }
-  zx_set(self, "obj", owner);
+  zx_set(self, "$owner", owner);
   zx_set(self, "$view", zx_bool(1));
-  zx_set(self, "readonly", zx_bool(!writable));
-  zx_set(self, "nbytes", n);
-  zx_set(self, "itemsize", 1);
-  zx_set(self, "format", "B");
+  zx_set(self, "$readonly", zx_bool(readonly || !writable));
+  const char *fields[] = {"obj",        "readonly",   "format",       "itemsize",
+                          "ndim",       "nbytes",     "shape",        "strides",
+                          "suboffsets", "contiguous", "c_contiguous", "f_contiguous"};
+  for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+    Value key = zx(fields[i]);
+    zxv_define_property(self, key,
+                        zx_props("get", zxv_bind(view_attribute, zx_list(self, key))));
+  }
+  zx_set(self, "toreadonly", zxv_bind(to_readonly, self));
   zx_set(self, "tolist", zxv_bind(as_list, self));
   zx_set(self, "tobytes", zxv_bind(snapshot, self));
   zx_set(self, "release", zxv_bind(release, self));
@@ -168,16 +231,15 @@ static Value make_view(Value unused, Value args) {
     py_throw("TypeError", "expected a buffer");
   }
   if (zx_truth(zx_get(object, "$view"))) {
-    return view(zx_get(object, "obj"), zx_number(zx_get(object, "$start")),
-                zx_number(zx_get(object, "$stride")), length(object));
+    return alias_view(object, 0);
   }
   if (zx_truth(zx_get(object, "$buffer"))) {
-    return view(object, 0, 1, length(object));
+    return view(object, 0, 1, length(object), 0);
   }
   if (!py_is_bytes(object)) {
     py_throw("TypeError", "expected a bytes-like object");
   }
-  return view(object, 0, 1, zx_length(object));
+  return view(object, 0, 1, zx_length(object), 1);
 }
 
 static Value make_array(Value unused, Value args) {
