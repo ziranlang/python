@@ -1,7 +1,6 @@
 /* CPython 3.13 exception families. Keep class identity stable within a ZX
    module, including the IOError and EnvironmentError aliases. */
-#include "py_values.h"
-#include "py_args.h"
+#include "py_common.h"
 #include <zx.h>
 
 /* Only the json module makes these errors. It brings the function for it, so that no
@@ -16,20 +15,137 @@ static int watched;
 static Value construct(Value name, Value args);
 static int matches(Value types, Value obj, Value target);
 
-/* A group of ordinary exceptions is itself one. */
-static int ordinary(Value types, Value members) {
-  for (int i = 0; zxv_is_array(members) && i < zx_length(members); i++) {
-    if (!matches(types, zx_get(members, i), zx_get(types, "Exception"))) {
-      return 0;
-    }
+static Value group_method(Value context, Value args);
+
+static void bind_group(Value types, Value group) {
+  const char *methods[] = {"derive", "split", "subgroup"};
+  for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
+    zx_set(group, methods[i],
+           zxv_bind(group_method, zx_list(types, group, methods[i])));
   }
-  return 1;
 }
 
+/* BaseExceptionGroup narrows to ExceptionGroup only when every member is
+ * ordinary. The same rule applies independently to each partition. */
 static Value construct_group(Value types, Value args) {
-  return construct(
-      zx(ordinary(types, zx_get(args, 1)) ? "ExceptionGroup" : "BaseExceptionGroup"),
-      args);
+  Value members = zx_get(args, 1);
+  if (zx_length(args) != 2) {
+    py_throw_val("TypeError",
+                 zx_join("BaseExceptionGroup.__new__() takes exactly 2 arguments (",
+                         py_digits(zx_length(args)), " given)"));
+  }
+  if (!zxv_is_string(zx_get(args, 0))) {
+    py_throw_val("TypeError",
+                 zx_join("BaseExceptionGroup.__new__() argument 1 must be str, not ",
+                         py_type_name(zx_get(args, 0))));
+  }
+  if (!zxv_is_array(members)) {
+    py_throw("TypeError", "second argument (exceptions) must be a sequence");
+  }
+  if (!zx_length(members)) {
+    py_throw("ValueError", "second argument (exceptions) must be a non-empty sequence");
+  }
+  int ordinary = 1;
+  for (unsigned i = 0; i < zx_length(members); i++) {
+    Value member = zx_get(members, i);
+    if (py_absent(member) || zx_equal(zxv_typeof(member), "function") ||
+        !matches(types, member, zx_get(types, "BaseException"))) {
+      py_throw_val("ValueError",
+                   zx_join("Item ", py_digits(i),
+                           " of second argument (exceptions) is not an exception"));
+    }
+    if (!matches(types, member, zx_get(types, "Exception"))) {
+      ordinary = 0;
+    }
+  }
+  Value result =
+      construct(zx(ordinary ? "ExceptionGroup" : "BaseExceptionGroup"), args);
+  bind_group(types, result);
+  return result;
+}
+
+static Value construct_regular_group(Value types, Value args) {
+  Value result = construct_group(types, args);
+  if (zx_equal(zx_get(result, "kind"), "BaseExceptionGroup")) {
+    py_throw("TypeError", "Cannot nest BaseExceptions in an ExceptionGroup");
+  }
+  return result;
+}
+
+static Value group_part(Value group, Value items) {
+  if (!zx_length(items)) {
+    return zx_null();
+  }
+  Value part = zx_method(group, "derive", items);
+  zx_set(part, "__cause__", zx_get(group, "__cause__"));
+  zx_set(part, "__context__", zx_get(group, "__context__"));
+  zx_set(part, "__traceback__", zx_get(group, "__traceback__"));
+  zx_set(part, "__suppress_context__", zx_bool(1));
+  Value notes = zx_get(group, "__notes__");
+  if (zxv_is_array(notes)) {
+    zx_set(part, "__notes__", zxv_range(notes, 0, zx_length(notes)));
+  }
+  return part;
+}
+
+/* Test each group before its children. A match preserves that entire subtree
+ * and a predicate must run at most once per node, including during split. */
+static Value partition_group(Value types, Value item, Value condition, int predicate,
+                             int split) {
+  int selected = predicate ? zx_truth(zxv_call1(condition, item))
+                           : matches(types, item, condition);
+  if (selected) {
+    return zx_list(item, zx_null());
+  }
+  if (!zx_truth(zx_get(item, "$group"))) {
+    return zx_list(zx_null(), item);
+  }
+  Value yes = zxv_array(), no = zxv_array(), members = zx_get(item, "exceptions");
+  for (unsigned i = 0; i < zx_length(members); i++) {
+    Value pair =
+        partition_group(types, zx_get(members, i), condition, predicate, split);
+    if (!py_absent(zx_get(pair, 0))) {
+      zxv_append(yes, zx_get(pair, 0));
+    }
+    if (split && !py_absent(zx_get(pair, 1))) {
+      zxv_append(no, zx_get(pair, 1));
+    }
+  }
+  Value selected_group = group_part(item, yes);
+  return zx_list(selected_group, group_part(item, no));
+}
+
+static Value group_method(Value context, Value args) {
+  Value types = zx_get(context, 0), group = zx_get(context, 1),
+        method = zx_get(context, 2);
+  if (zx_length(args) != 1) {
+    py_throw_val("TypeError", zx_join("BaseExceptionGroup.", method,
+                                      "() takes exactly one argument (",
+                                      py_digits(zx_length(args)), " given)"));
+  }
+  Value condition = zx_get(args, 0);
+  if (zx_equal(method, "derive")) {
+    return construct_group(types, zx_list(zx_get(group, "message"), condition));
+  }
+  int predicate = zx_equal(zxv_typeof(condition), "function") &&
+                  (zx_truth(zx_get(condition, "$function")) ||
+                   py_absent(zx_get(condition, "__name__")));
+  if (!predicate) {
+    Value classes = !py_absent(condition) && zx_truth(zx_get(condition, "$tuple"))
+                        ? condition
+                        : zx_list(condition);
+    for (unsigned i = 0; i < zx_length(classes); i++) {
+      Value cls = zx_get(classes, i);
+      if (!zx_equal(zxv_typeof(cls), "function") ||
+          !matches(types, cls, zx_get(types, "BaseException"))) {
+        py_throw("TypeError", "expected an exception type, a tuple of exception types, "
+                              "or a callable (other than a class)");
+      }
+    }
+  }
+  int split = zx_equal(method, "split");
+  Value pair = partition_group(types, group, condition, predicate, split);
+  return split ? py_tuple_from_array(pair) : zx_get(pair, 0);
 }
 
 /* OSError and the errors that Python derives from it. */
@@ -84,9 +200,207 @@ static const char *numbered_error(double number) {
   return NULL;
 }
 
+/* Names and import paths are keyword-only. They never enter BaseException.args. */
+static void named_error(Value result, Value family, Value keywords) {
+  int attribute = zx_equal(family, "AttributeError");
+  int imported = zx_equal(family, "ImportError");
+  if (!py_absent(keywords)) {
+    Value keys = zxv_keys(keywords);
+    for (unsigned i = 0; i < zx_length(keys); i++) {
+      Value key = zx_get(keys, i);
+      if (!zx_equal(key, "name") && !(attribute && zx_equal(key, "obj")) &&
+          !(imported && (zx_equal(key, "path") || zx_equal(key, "name_from")))) {
+        py_throw_val(
+            "TypeError",
+            zx_join(family, "() got an unexpected keyword argument '", key, "'"));
+      }
+    }
+  }
+  Value args = zx_get(result, "args");
+  zx_set(result, "name", py_arg(args, 0, 0, keywords, "name", zx_null()));
+  if (attribute) {
+    zx_set(result, "obj", py_arg(args, 0, 0, keywords, "obj", zx_null()));
+  }
+  if (imported) {
+    zx_set(result, "msg", zx_length(args) == 1 ? zx_get(args, 0) : zx_null());
+    zx_set(result, "path", py_arg(args, 0, 0, keywords, "path", zx_null()));
+    zx_set(result, "name_from", py_arg(args, 0, 0, keywords, "name_from", zx_null()));
+  }
+}
+
+static Value syntax_error_text(Value error, Value args) {
+  (void)args;
+  Value message = zx_get(error, "msg"), filename = zx_get(error, "filename");
+  Value line = zx_get(error, "lineno");
+  Value text = py_absent(message) ? zx("None") : zxv_to_string(message);
+  int file = zxv_is_string(filename),
+      number = zxv_is_number(line) && !py_is_float(line);
+  if (!file && !number) {
+    return text;
+  }
+  Value location = zx("");
+  if (file) {
+    int start = (int)zx_length(filename);
+    while (start && zxv_char_code(filename, start - 1) != '/') {
+      start--;
+    }
+    location = zx_method(filename, "slice", start);
+  }
+  if (number) {
+    location = zx_join(location, file ? ", line " : "line ", zxv_to_string(line));
+  }
+  return zx_join(text, " (", location, ")");
+}
+
+static void syntax_error(Value result, Value args) {
+  Value details = zxv_array();
+  if (zx_length(args) == 2) {
+    Value source = zx_get(args, 1);
+    if (py_absent(source) || zxv_is_number(source)) {
+      py_throw_val("TypeError",
+                   zx_join("'", py_type_name(source), "' object is not iterable"));
+    }
+    details = py_to_array(source);
+    int count = (int)zx_length(details);
+    if (count < 4 || count > 6) {
+      py_throw_val("TypeError",
+                   zx_join("function takes at ", count < 4 ? "least 4" : "most 6",
+                           " arguments (", py_digits(count), " given)"));
+    }
+    if (count == 5) {
+      py_throw("TypeError", "end_offset must be provided when end_lineno is provided");
+    }
+  }
+  const char *fields[] = {"filename", "lineno",     "offset",
+                          "text",     "end_lineno", "end_offset"};
+  for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+    zx_set(result, fields[i], i < zx_length(details) ? zx_get(details, i) : zx_null());
+  }
+  zx_set(result, "print_file_and_line", zx_null());
+  zx_set(result, "msg", zx_length(args) ? zx_get(args, 0) : zx_null());
+  zx_set(result, "__str__", zxv_bind(syntax_error_text, result));
+}
+
+/* CPython formats single offending code points with a fixed-width escape.
+ * The positions index Python characters, not the underlying UTF-16 units. */
+static Value unicode_error_text(Value error, Value args) {
+  (void)args;
+  int decode = zx_equal(zx_get(error, "kind"), "UnicodeDecodeError");
+  Value encoding = zx_get(error, "encoding"), object = zx_get(error, "object");
+  double start = zx_number(zx_get(error, "start")),
+         end = zx_number(zx_get(error, "end"));
+  Value text = py_absent(encoding) ? zx("can't translate ")
+                                   : zx_join("'", encoding, "' codec can't ",
+                                             decode ? "decode " : "encode ");
+  int single = start >= 0 && end == start + 1 && start < zx_length(object);
+  unsigned point = 0;
+  if (single && decode) {
+    point = (unsigned)zx_number(zx_get(object, start));
+  } else if (single) {
+    size_t at = 0;
+    for (unsigned i = 0; i <= start; i++) {
+      if (at >= zx_length(object)) {
+        single = 0;
+        break;
+      }
+      point = py_string_point(object, &at);
+    }
+  }
+  if (single) {
+    char hex[9];
+    int width = point <= 255 ? 2 : point <= 65535 ? 4 : 8;
+    hex[width] = 0;
+    for (int i = width; i > 0; i--) {
+      hex[i - 1] = "0123456789abcdef"[point & 15];
+      point >>= 4;
+    }
+    Value detail = decode ? zx_join("byte 0x", hex)
+                          : zx_join("character '\\",
+                                    width == 2   ? "x"
+                                    : width == 4 ? "u"
+                                                 : "U",
+                                    hex, "'");
+    text = zx_join(text, detail, " in position ", py_digits(start));
+  } else {
+    text = zx_join(text, decode ? "bytes" : "characters", " in position ",
+                   py_digits(start), "-", py_digits(end - 1));
+  }
+  return zx_join(text, ": ", zx_get(error, "reason"));
+}
+
+static Value error_string_arg(Value args, int index) {
+  Value value = zx_get(args, index);
+  if (!zxv_is_string(value)) {
+    py_throw_val("TypeError",
+                 zx_join("argument ", py_digits(index + 1), " must be str, not ",
+                         py_absent(value) ? zx("None") : py_type_name(value)));
+  }
+  return value;
+}
+
+static Value error_position(Value value) {
+  if (!py_absent(value) &&
+      zx_equal(zxv_typeof(zx_get(value, "__index__")), "function")) {
+    value = zx_method(value, "__index__");
+  }
+  if (zx_equal(zxv_typeof(value), "boolean")) {
+    return zx(zx_truth(value) ? 1 : 0);
+  }
+  if (!zxv_is_number(value) || py_is_float(value)) {
+    py_throw_val("TypeError", zx_join("'", py_type_name(value),
+                                      "' object cannot be interpreted as an integer"));
+  }
+  return value;
+}
+
+static void unicode_error(Value result, Value name, Value args) {
+  int object_index = zx_equal(name, "UnicodeTranslateError") ? 0 : 1;
+  int required = object_index + 4;
+  if (zx_length(args) != required) {
+    py_throw_val("TypeError",
+                 zx_join("function takes exactly ", py_digits(required), " arguments (",
+                         py_digits(zx_length(args)), " given)"));
+  }
+  zx_set(result, "encoding", object_index ? error_string_arg(args, 0) : zx_null());
+  Value object = zx_get(args, object_index);
+  if (zx_equal(name, "UnicodeDecodeError")) {
+    if (!py_absent(object) && zx_truth(zx_get(object, "$buffer"))) {
+      object = zx_method(object, "$bytes");
+    }
+    if (!py_is_bytes(object)) {
+      py_throw_val("TypeError", zx_join("a bytes-like object is required, not '",
+                                        py_type_name(object), "'"));
+    }
+  } else {
+    object = error_string_arg(args, object_index);
+  }
+  zx_set(result, "object", object);
+  zx_set(result, "start", error_position(zx_get(args, object_index + 1)));
+  zx_set(result, "end", error_position(zx_get(args, object_index + 2)));
+  zx_set(result, "reason", error_string_arg(args, object_index + 3));
+  zx_set(result, "__str__", zxv_bind(unicode_error_text, result));
+}
+
 static Value construct(Value name, Value args) {
-  Value values = py_tuple_from_array(zxv_range(args, 0, zxv_length(args)));
-  int n = (int)zx_length(values);
+  Value family = zx_null(), keywords = zxv_undefined();
+  if (zx_equal(name, "NameError") || zx_equal(name, "UnboundLocalError")) {
+    family = zx("NameError");
+  } else if (zx_equal(name, "AttributeError")) {
+    family = name;
+  } else if (zx_equal(name, "ImportError") || zx_equal(name, "ModuleNotFoundError")) {
+    family = zx("ImportError");
+  }
+  int syntax = zx_equal(name, "SyntaxError") || zx_equal(name, "IndentationError") ||
+               zx_equal(name, "TabError");
+  int unicode = zx_equal(name, "UnicodeDecodeError") ||
+                zx_equal(name, "UnicodeEncodeError") ||
+                zx_equal(name, "UnicodeTranslateError");
+  int n = syntax || unicode || !py_absent(family) ? (int)py_split_args(args, &keywords)
+                                                  : (int)zx_length(args);
+  if ((syntax || unicode) && !py_absent(keywords) && zx_length(zxv_keys(keywords))) {
+    py_throw_val("TypeError", zx_join(name, "() takes no keyword arguments"));
+  }
+  Value values = py_tuple_from_array(zxv_range(args, 0, n));
   if (n > 1 && n < 6 && zx_equal(name, "OSError") && zxv_is_number(zx_get(args, 0))) {
     const char *known = numbered_error(zx_number(zx_get(args, 0)));
     name = known ? zx(known) : name;
@@ -100,6 +414,15 @@ static Value construct(Value name, Value args) {
   zx_set(result, "__context__", zx_null());
   zx_set(result, "__suppress_context__", zx_bool(0));
   zx_set(result, "__traceback__", zx_null());
+  if (!py_absent(family)) {
+    named_error(result, family, keywords);
+  }
+  if (syntax) {
+    syntax_error(result, values);
+  }
+  if (unicode) {
+    unicode_error(result, name, values);
+  }
   if (system_error(name)) {
     int whole = n > 1 && n < 6;
     zx_set(result, "errno", whole ? message : zx_null());
@@ -164,14 +487,23 @@ static Value setup_exception(Value types, Value args) {
     Value key = zx_get(keys, i);
     zx_set(self, key, zx_get(initial, key));
   }
+  if (zx_truth(zx_get(self, "$group"))) {
+    bind_group(types, self);
+  }
   zx_set(self, "__init__",
          zxv_bind(initialize_exception, zx_props("self", self, "name", name)));
   return zx_null();
 }
 
 static void define_exception(Value types, Value name, Value base, Value setup) {
-  Value type = zx_equal(name, "BaseExceptionGroup") ? zxv_bind(construct_group, types)
-                                                    : zxv_bind(construct, name);
+  Value type;
+  if (zx_equal(name, "BaseExceptionGroup")) {
+    type = zxv_bind(construct_group, types);
+  } else if (zx_equal(name, "ExceptionGroup")) {
+    type = zxv_bind(construct_regular_group, types);
+  } else {
+    type = zxv_bind(construct, name);
+  }
   zx_set(type, "kind", name);
   zx_set(type, "__name__", name);
   zx_set(type, "$setup", setup);
