@@ -172,6 +172,9 @@ export declare const devnull: string;
 export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
+export declare const sysconf_names: any;
+export declare const pathconf_names: any;
+export declare const confstr_names: any;
 
 export declare function memfd_create(...args: any[]): any;
 
@@ -336,6 +339,10 @@ export declare function fstat(...args: any[]): any;
 export declare function lstat(...args: any[]): any;
 
 export declare function stat(...args: any[]): any;
+
+export declare function sched_get_priority_max(...args: any[]): any;
+
+export declare function sched_get_priority_min(...args: any[]): any;
 
 export declare const DirEntry: any;
 

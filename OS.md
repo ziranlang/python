@@ -13,6 +13,11 @@ imports attach the existing `python-pathlib/os_path.c` namespace. The text
 path converter in `python-pathlib/path_protocol.h` requires a text result,
 whereas `fspath` also preserves bytes and must return the original object.
 
+The three configuration name dictionaries preserve the reference insertion
+order and are shared by `os` and `posix`. Their public numbers are Linux
+selectors, independent of the C library's numbering on a particular host.
+Scheduler priority limits come from `<sched.h>` after argument conversion.
+
 The status functions decode an integer supplied by the caller. The host
 process module uses native wait macros when it manages real child processes.
 These pure operations need the Linux status layout on all hosts, even in a

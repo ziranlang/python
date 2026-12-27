@@ -17,7 +17,11 @@ PATH = ('altsep', 'curdir', 'defpath', 'devnull', 'extsep', 'linesep', 'name',
         'pardir', 'pathsep', 'sep')
 
 
+CONFIGS = ('confstr_names', 'pathconf_names', 'sysconf_names')
+
+
 FILES = {
+    'os_priority': ('sched_get_priority_min', 'sched_get_priority_max'),
     'os_read_stat': ('stat', 'lstat', 'fstat'),
     'os_scandir': ('scandir',),
     'os_walk': ('walk', 'fwalk'),
@@ -73,7 +77,7 @@ def descriptor_signatures():
 def posix_source():
     # Only expose names shared by the native module and this OS adapter.
     # In particular, Python-level os helpers do not belong to posix.
-    names = set(WAIT + DESCRIPTORS + ('DirEntry', 'error', 'fspath'))
+    names = set(WAIT + DESCRIPTORS + CONFIGS + ('DirEntry', 'error', 'fspath'))
     for group in FILES.values():
         names.update(group)
     names.update(n for n in os.__all__ if n.isupper() and type(getattr(os, n)) is int)
@@ -84,6 +88,18 @@ def posix_source():
             raise ValueError(f'{name} does not refer to the POSIX implementation')
         lines.append(f'    {name},')
     return '\n'.join(lines + [')', ''])
+
+
+def configuration_tables():
+    # Numeric selectors belong to the pinned Python ABI. The ZX libc may
+    # use a different numbering scheme for the same symbolic names.
+    lines = []
+    for table in CONFIGS:
+        lines.append(f'static const OsSelector {table}[] = {{')
+        for name, value in getattr(os, table).items():
+            lines.append(f'    {{{json.dumps(name)}, {value}}},')
+        lines += ['};', '']
+    return lines
 
 
 def source():
@@ -98,6 +114,7 @@ def source():
              ' * Keep these public ABI values independent of the build host. */',
              '#include "os_directory.h"', '']
     lines += descriptor_signatures() + ['#include "os_arguments.h"', '']
+    lines += configuration_tables()
     for name in WAIT:
         result = 'int' if name in ('WEXITSTATUS', 'WSTOPSIG', 'WTERMSIG', 'waitstatus_to_exitcode') else '_Bool'
         lines.append(f'extern {result} {name}(int status);')
@@ -115,9 +132,13 @@ def source():
     lines.append('  zxv_export("DirEntry", os_entry_class());')
     for handler, names in FILES.items():
         for name in names:
-            lines.append(f'  zxv_export("{name}", zxv_bind({handler}, zx("{name}")));')
+            sep = '\n             ' if handler == 'os_priority' else ' '
+            lines.append(f'  zxv_export("{name}",{sep}zxv_bind({handler}, zx("{name}")));')
     for index, name in enumerate(DESCRIPTORS):
         lines.append(f'  zxv_export("{name}", zxv_bind(os_descriptor, zx({index})));')
+    for name in CONFIGS:
+        lines += ['  zxv_export(', f'      "{name}",',
+                  f'      os_config_names({name}, sizeof {name} / sizeof *{name}));']
     for name in PATH:
         value = getattr(os, name)
         expr = 'zx_null()' if value is None else f'zx({json.dumps(value)})'

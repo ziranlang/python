@@ -3,10 +3,37 @@
 
 #include "os_posix.h"
 #include "os_encoding.h"
+#include <sched.h>
 
 /* Use the same file table as open() and pathlib. Only the Python boundary
  * distinguishes byte paths from text paths and resolves __fspath__. */
 #define OS_FS zxv_import("./builtin_io.c", "_filesystem")
+
+typedef struct {
+  const char *name;
+  int key;
+} OsSelector;
+
+static Value os_config_names(const OsSelector *entries, size_t count) {
+  Value result = zxv_new_map(zx_array());
+  for (size_t i = 0; i < count; i++) {
+    zx_method(result, "set", entries[i].name, entries[i].key);
+  }
+  return result;
+}
+
+static Value os_priority(Value op, Value args) {
+  int policy = wait_integer(os_argument(op, "policy", args));
+  int limit = zx_equal(op, "sched_get_priority_min") ? sched_get_priority_min(policy)
+                                                     : sched_get_priority_max(policy);
+  if (limit < 0) {
+    int code = errno;
+    Value message = zx_call(OS_FS, "descriptor", "strerror", zx_list(code));
+    Value types = zxv_import("./exceptions.c", "types");
+    zxv_throw(zx_call(zx_get(types, "OSError"), code, message));
+  }
+  return zx(limit);
+}
 
 static Value os_filename(Value value) {
   return path_value(zx_null(), zx_list(value));
