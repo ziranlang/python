@@ -341,6 +341,12 @@ export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
 
+export declare function _epoll_wait(...args: any[]): any;
+
+export declare function _epoll_ctl(...args: any[]): any;
+
+export declare function _epoll_create(...args: any[]): any;
+
 export declare function _poll(...args: any[]): any;
 
 export declare function _select(...args: any[]): any;

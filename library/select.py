@@ -2,6 +2,7 @@
 
 import math as _math
 import os as _os
+import operator as _operator
 
 error = OSError
 POLLIN = 1
@@ -75,3 +76,77 @@ class poll:
                 raise TypeError('timeout must be an integer or None')
             timeout = _math.ceil(timeout) if timeout >= 0 else -1
         return _os._poll(list(self._events.items()), timeout)
+
+
+EPOLL_CLOEXEC = _os.O_CLOEXEC
+EPOLLIN = POLLIN
+EPOLLPRI = POLLPRI
+EPOLLOUT = POLLOUT
+EPOLLERR = POLLERR
+EPOLLHUP = POLLHUP
+EPOLLRDNORM = POLLRDNORM
+EPOLLRDBAND = POLLRDBAND
+EPOLLWRNORM = POLLWRNORM
+EPOLLWRBAND = POLLWRBAND
+EPOLLMSG = POLLMSG
+EPOLLRDHUP = POLLRDHUP
+EPOLLONESHOT = 1 << 30
+EPOLLET = 1 << 31
+
+
+class epoll:
+    def __init__(self, sizehint=-1, flags=0):
+        sizehint = _operator.index(sizehint)
+        flags = _operator.index(flags)
+        if sizehint != -1 and sizehint <= 0:
+            raise ValueError('negative sizehint')
+        if flags & ~EPOLL_CLOEXEC:
+            raise OSError('invalid flags')
+        self._fd = _os._epoll_create()
+
+    @classmethod
+    def fromfd(cls, fd, /):
+        obj = object.__new__(cls)
+        obj._fd = _operator.index(fd)
+        return obj
+
+    @property
+    def closed(self):
+        return self._fd < 0
+
+    def close(self):
+        if not self.closed:
+            fd = self._fd
+            self._fd = -1
+            _os.close(fd)
+
+    def fileno(self):
+        if self.closed:
+            raise ValueError('I/O operation on closed epoll object')
+        return self._fd
+
+    def __enter__(self):
+        self.fileno()
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def register(self, fd, eventmask=EPOLLIN | EPOLLPRI | EPOLLOUT):
+        _os._epoll_ctl(self.fileno(), 1, _descriptor(fd), eventmask)
+
+    def unregister(self, fd):
+        _os._epoll_ctl(self.fileno(), 2, _descriptor(fd), 0)
+
+    def modify(self, fd, eventmask):
+        _os._epoll_ctl(self.fileno(), 3, _descriptor(fd), eventmask)
+
+    def poll(self, timeout=None, maxevents=-1):
+        fd = self.fileno()
+        maxevents = _operator.index(maxevents)
+        if maxevents == -1:
+            maxevents = 1023
+        elif maxevents <= 0:
+            raise ValueError('maxevents must be greater than 0, got ' + str(maxevents))
+        ms = -1 if timeout is None or timeout < 0 else _math.ceil(timeout * 1000)
+        return _os._epoll_wait(fd, ms, maxevents)

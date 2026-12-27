@@ -232,6 +232,15 @@ static Value os_unsigned_value(uint64_t number) {
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "epoll_create")) {
+    return os_checked(epoll_create1(EPOLL_CLOEXEC), 1);
+  }
+  if (zx_equal(op, "epoll_ctl")) {
+    return os_epoll_control(first, second, third, fourth);
+  }
+  if (zx_equal(op, "epoll_wait")) {
+    return os_epoll_events(first, second, third);
+  }
   if (zx_equal(op, "select")) {
     return os_select(args);
   }

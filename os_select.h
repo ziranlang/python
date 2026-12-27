@@ -1,6 +1,7 @@
 #ifndef ZIRAN_PY_OS_SELECT_H
 #define ZIRAN_PY_OS_SELECT_H
 #include <sys/select.h>
+#include <sys/epoll.h>
 
 /* The image file table lives in builtin_io.c. Keep the original Python
  * objects in select.py and report readiness in input order, including dupes. */
@@ -88,6 +89,59 @@ static Value os_poll(Value entries, Value timeout) {
     }
   }
   free(items);
+  return result;
+}
+
+static Value os_epoll_control(Value queue, Value operation, Value target, Value mask) {
+  int handle = wait_integer(queue);
+  int op = wait_integer(operation);
+  int fd = wait_integer(target);
+  struct epoll_event event = {0};
+  event.events = (uint32_t)os_unsigned(mask, 1, 0);
+  event.data.fd = fd;
+  return os_checked(epoll_ctl(handle, op, fd, &event), 0);
+}
+
+static Value os_epoll_events(Value queue, Value timeout, Value maximum) {
+  int fd = wait_integer(queue);
+  int ms = wait_integer(timeout);
+  int count = wait_integer(maximum);
+  if (count <= 0 || count > INT_MAX / 12) {
+    return os_failure(EINVAL, zx_null());
+  }
+  /* A batch can contain at most one event per registered watch. Count
+   * watches rather than slots because aliases can keep old watches alive. */
+  struct __c_description *handle = __c_get_fd(fd);
+  if (!handle) {
+    return os_failure(errno, zx_null());
+  }
+  if (!handle->endpoint || handle->endpoint->kind != __C_EPOLL) {
+    return os_failure(EINVAL, zx_null());
+  }
+  int capacity = 0;
+  for (struct __c_watch *w = handle->endpoint->watches; w && capacity < count;
+       w = w->next) {
+    capacity++;
+  }
+  if (!capacity) {
+    capacity = 1;
+  }
+  struct epoll_event *events = calloc(capacity, sizeof *events);
+  if (!events) {
+    py_throw("MemoryError", "out of memory");
+  }
+  int ready = epoll_wait(fd, events, capacity, ms);
+  if (ready < 0) {
+    int code = errno;
+    free(events);
+    return os_failure(code, zx_null());
+  }
+  Value result = zx_array();
+  for (int i = 0; i < ready; i++) {
+    zxv_append(result,
+               py_tuple_from_array(zx_list(events[i].data.fd, events[i].events)));
+  }
+  free(events);
   return result;
 }
 #endif
