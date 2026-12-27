@@ -223,6 +223,7 @@ static Value os_unsigned_value(uint64_t number) {
 }
 
 #include "os_linux.h"
+#include "os_xattr.h"
 
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
@@ -259,6 +260,9 @@ static Value os_fd_call(Value op, Value args) {
     }
   }
   int fd = wait_integer(first);
+  if (zx_equal(op, "lockf")) {
+    return os_checked(lockf64(fd, wait_integer(second), integer_arg(third)), 0);
+  }
   if (zx_equal(op, "strerror")) {
     return os_message(fd);
   }

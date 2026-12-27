@@ -46,6 +46,11 @@ static const OsSignature descriptor_signatures[] = {
     {"preadv", 3, 4, 0, {NULL}},
     {"pwritev", 3, 4, 0, {NULL}},
     {"splice", 3, 6, 6, {"src", "dst", "count", "offset_src", "offset_dst", "flags"}},
+    {"getxattr", 2, 2, 3, {"path", "attribute", "follow_symlinks"}},
+    {"setxattr", 3, 4, 5, {"path", "attribute", "value", "flags", "follow_symlinks"}},
+    {"listxattr", 0, 1, 2, {"path", "follow_symlinks"}},
+    {"removexattr", 2, 2, 3, {"path", "attribute", "follow_symlinks"}},
+    {"lockf", 3, 3, 0, {NULL}},
 };
 
 #include "os_arguments.h"
@@ -147,6 +152,11 @@ static void zx_module_init(void) {
   zxv_export("preadv", zxv_bind(os_descriptor, zx(40)));
   zxv_export("pwritev", zxv_bind(os_descriptor, zx(41)));
   zxv_export("splice", zxv_bind(os_descriptor, zx(42)));
+  zxv_export("getxattr", zxv_bind(os_descriptor, zx(43)));
+  zxv_export("setxattr", zxv_bind(os_descriptor, zx(44)));
+  zxv_export("listxattr", zxv_bind(os_descriptor, zx(45)));
+  zxv_export("removexattr", zxv_bind(os_descriptor, zx(46)));
+  zxv_export("lockf", zxv_bind(os_descriptor, zx(47)));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx("/bin:/usr/bin"));

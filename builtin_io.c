@@ -434,6 +434,9 @@ static Value filesystem(Value ignored, Value args) {
   if (zx_equal(op, "walk")) {
     return os_tree_iterator(arg);
   }
+  if (zx_equal(op, "xattr")) {
+    return os_xattr(arg, other);
+  }
   if (zx_equal(op, "descriptor")) {
     return os_fd_call(arg, other);
   }

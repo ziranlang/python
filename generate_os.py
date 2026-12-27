@@ -37,6 +37,7 @@ DESCRIPTORS = (
     'get_inheritable', 'set_inheritable', 'access', 'fchmod', 'fchdir', 'posix_fadvise',
     'posix_fallocate', 'truncate', 'ftruncate', 'fsync', 'fdatasync', 'isatty', 'strerror',
     'copy_file_range', 'sendfile', 'readv', 'writev', 'preadv', 'pwritev', 'splice',
+    'getxattr', 'setxattr', 'listxattr', 'removexattr', 'lockf',
 )
 
 

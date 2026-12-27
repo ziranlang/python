@@ -173,6 +173,16 @@ export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
 
+export declare function lockf(...args: any[]): any;
+
+export declare function removexattr(...args: any[]): any;
+
+export declare function listxattr(...args: any[]): any;
+
+export declare function setxattr(...args: any[]): any;
+
+export declare function getxattr(...args: any[]): any;
+
 export declare function splice(...args: any[]): any;
 
 export declare function pwritev(...args: any[]): any;

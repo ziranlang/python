@@ -15,6 +15,19 @@ static Value os_descriptor(Value index, Value args) {
                                     : py_arg(args, n, i, kw, key, zx_undefined());
     zxv_append(fields, field);
   }
+  Value op = zx(sig->name);
+  if (zx_equal(op, "getxattr") || zx_equal(op, "setxattr") ||
+      zx_equal(op, "listxattr") || zx_equal(op, "removexattr")) {
+    Value path = zx_get(fields, 0);
+    int list = zx_equal(op, "listxattr");
+    if (!zxv_is_number(path)) {
+      zx_set(fields, 0, list && py_absent(path) ? zx(".") : os_filename(path));
+    }
+    if (!list) {
+      zx_set(fields, 1, os_filename(zx_get(fields, 1)));
+    }
+    return zx_call(OS_FS, "xattr", op, fields);
+  }
   if (zx_equal(zx(sig->name), "open") || zx_equal(zx(sig->name), "access") ||
       (zx_equal(zx(sig->name), "truncate") && !zxv_is_number(zx_get(fields, 0)))) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
