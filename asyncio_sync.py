@@ -1,5 +1,6 @@
 # The parts of asyncio that are written with its futures and tasks. A program gets
 # this file only when it uses one of them. asyncio.c has the loop itself.
+from heapq import heappop, heappush
 from time import time
 
 from _asyncio import (
@@ -104,9 +105,14 @@ class QueueFull(Exception):
     pass
 
 
+class QueueShutDown(Exception):
+    pass
+
+
 class Queue:
     def __init__(self, maxsize=0):
         self._maxsize = maxsize
+        self._shutdown = False
         self._items = []
         self._getters = []
         self._putters = []
@@ -142,28 +148,55 @@ class Queue:
                 _wake_next(waiters)
             raise
 
+    def _put(self, item):
+        self._items.append(item)
+
+    def _get(self):
+        return self._items.pop(0)
+
+    def shutdown(self, immediate=False):
+        self._shutdown = True
+        if immediate:
+            # Only queued work is discarded. Consumers still own anything
+            # already returned by get(), and join must wait for them.
+            while self._items:
+                self._get()
+                if self._unfinished:
+                    self.task_done()
+        for waiting in (self._getters, self._putters):
+            while waiting:
+                _wake_next(waiting)
+
     async def put(self, item):
         while self.full():
+            if self._shutdown:
+                raise QueueShutDown
             await self._wait(self._putters, self.full)
         self.put_nowait(item)
 
     def put_nowait(self, item):
+        if self._shutdown:
+            raise QueueShutDown
         if self.full():
             raise QueueFull
-        self._items.append(item)
+        self._put(item)
         self._unfinished += 1
         self._finished.clear()
         _wake_next(self._getters)
 
     async def get(self):
         while self.empty():
+            if self._shutdown:
+                raise QueueShutDown
             await self._wait(self._getters, self.empty)
         return self.get_nowait()
 
     def get_nowait(self):
         if self.empty():
+            if self._shutdown:
+                raise QueueShutDown
             raise QueueEmpty
-        item = self._items.pop(0)
+        item = self._get()
         _wake_next(self._putters)
         return item
 
@@ -177,6 +210,19 @@ class Queue:
     async def join(self):
         if self._unfinished > 0:
             await self._finished.wait()
+
+
+class LifoQueue(Queue):
+    def _get(self):
+        return self._items.pop()
+
+
+class PriorityQueue(Queue):
+    def _put(self, item):
+        heappush(self._items, item)
+
+    def _get(self):
+        return heappop(self._items)
 
 
 class Timeout:
