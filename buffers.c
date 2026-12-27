@@ -224,8 +224,7 @@ static Value view(Value owner, int start, double stride, int n, int readonly) {
   return self;
 }
 
-static Value make_view(Value unused, Value args) {
-  (void)unused;
+static Value make_view(Value context, Value args) {
   Value object = zx_get(args, 0);
   if (zx_length(args) != 1 || py_absent(object)) {
     py_throw("TypeError", "expected a buffer");
@@ -233,13 +232,14 @@ static Value make_view(Value unused, Value args) {
   if (zx_truth(zx_get(object, "$view"))) {
     return alias_view(object, 0);
   }
-  if (zx_truth(zx_get(object, "$buffer"))) {
-    return view(object, 0, 1, length(object), 0);
-  }
-  if (!py_is_bytes(object)) {
+  int writable = zx_truth(zx_get(object, "$buffer"));
+  if (!writable && !py_is_bytes(object)) {
     py_throw("TypeError", "expected a bytes-like object");
   }
-  return view(object, 0, 1, zx_length(object), 1);
+  Value result =
+      view(object, 0, 1, writable ? length(object) : zx_length(object), !writable);
+  zx_set(result, "$type", zx_get(context, "type"));
+  return result;
 }
 
 static Value make_array(Value unused, Value args) {
@@ -269,5 +269,9 @@ static Value make_array(Value unused, Value args) {
 
 static void zx_module_init(void) {
   zxv_export("bytearray", zxv_bind(make_array, zx_null()));
-  zxv_export("memoryview", zxv_bind(make_view, zx_null()));
+  /* Views returned by other modules share the built-in constructor identity. */
+  Value context = zx_object(), type = zxv_bind(make_view, context);
+  zx_set(context, "type", type);
+  zx_set(type, "__name__", "memoryview");
+  zxv_export("memoryview", type);
 }
