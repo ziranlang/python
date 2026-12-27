@@ -80,6 +80,64 @@ static Value grow(Value self, Value args) {
   return zx_null();
 }
 
+/* Visit deleted positions in ascending order so strided deletion takes one
+ * pass. A live memoryview pins the data even if it spans only part of it. */
+static Value erase_bytes(Value self, Value args) {
+  Value key = zx_get(args, 0);
+  int n = length(self);
+  long long next, step = 1, remaining = 1;
+  if (!py_absent(key) && zx_truth(zx_get(key, "$slice"))) {
+    Value bounds =
+        zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
+    ZxRange range = py_slice_plan(bounds, n);
+    remaining = range.count;
+    if (!remaining) {
+      return zx_null();
+    }
+    next = range.first;
+    if (remaining > 1) {
+      step = range.step;
+      if (step < 0) {
+        next += (remaining - 1) * step;
+        step = -step;
+      }
+    }
+  } else {
+    if (py_absent(key) ||
+        ((!zxv_is_number(key) || py_is_float(key)) &&
+         !zx_equal(zxv_typeof(key), "boolean") &&
+         !zx_equal(zxv_typeof(zx_get(key, "__index__")), "function"))) {
+      py_throw_val("TypeError",
+                   zx_join("bytearray indices must be integers or slices, not ",
+                           py_type_name(key)));
+    }
+    next = py_slice_integer(key);
+    if (next < 0) {
+      next += n;
+    }
+    if (next < 0 || next >= n) {
+      py_throw("IndexError", "bytearray index out of range");
+    }
+  }
+  if (zx_truth(zx_get(self, "$exports"))) {
+    py_throw("BufferError", "Existing exports of data: object cannot be re-sized");
+  }
+  Value data = zx_get(self, "$data"), kept = zx_array();
+  for (int i = 0; i < n; i++) {
+    if (remaining && i == next) {
+      remaining--;
+      if (remaining) {
+        next += step;
+      }
+    } else {
+      zxv_append(kept, zx_get(data, i));
+    }
+  }
+  zx_set(self, "$data", kept);
+  zx_set(self, "$count", zx_length(kept));
+  return zx_null();
+}
+
 static Value enter(Value self, Value args) {
   (void)args;
   length(self);
@@ -138,6 +196,7 @@ static Value wrap_array(Value data) {
   Value self = buffer(data, 0, 1, zx_length(data));
   zx_set(self, "$exports", 0);
   zx_set(self, "append", zxv_bind(grow, self));
+  zx_set(self, "__delitem__", zxv_bind(erase_bytes, self));
   return self;
 }
 
