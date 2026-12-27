@@ -4,6 +4,15 @@
 #include <zx.h>
 
 static Value file_text(Value bytes);
+static Value unsupported_type;
+
+static Value unsupported(Value state, Value args) {
+  Value type = zx_get(state, "type");
+  Value error = zxv_call(zx_get(type, "__base__"), args);
+  zx_set(error, "$type", type);
+  zx_set(error, "kind", "UnsupportedOperation");
+  return error;
+}
 
 /* Input is a line of UTF-8 bytes on the command-line host. Only the
  * terminating LF is removed. A final unterminated line is still a value. */
@@ -139,6 +148,41 @@ static long integer_arg(Value value) {
   return (long)zx_number(value);
 }
 
+/* Resize the open inode in place. Other handles and hard links must observe
+ * the change even when the original path was renamed or unlinked. */
+static Value truncate_file(Value self, Value args) {
+  check_arity(args, 0, 1);
+  PyFile *entry = require_file(self);
+  if (!entry->writable) {
+    zxv_throw(zx_call(unsupported_type, zx_truth(zx_get(self, "$raw"))
+                                            ? "File not open for writing"
+                                            : "truncate"));
+  }
+  Value size = zx_get(args, 0);
+  long length = py_absent(size) ? ftell(entry->file) : integer_arg(size);
+  if (length < 0) {
+    py_throw("OSError", "[Errno 22] Invalid argument");
+  }
+  if (fflush(entry->file)) {
+    py_throw("OSError", "file flush failed");
+  }
+  __c_file *file = entry->file->file;
+  if ((size_t)length > file->capacity) {
+    unsigned char *data = realloc(file->data, (size_t)length);
+    if (!data) {
+      py_throw("MemoryError", "cannot extend file");
+    }
+    file->data = data;
+    file->capacity = length;
+  }
+  if ((size_t)length > file->length) {
+    memset(file->data + file->length, 0, (size_t)length - file->length);
+  }
+  file->length = length;
+  file->modified = file->changed = __c_file_time();
+  return zx(length);
+}
+
 static Value seek_file(Value self, Value args) {
   check_arity(args, 1, 2);
   PyFile *entry = require_file(self);
@@ -178,7 +222,14 @@ static Value read_data(Value self, Value args, int line) {
   check_arity(args, 0, 1);
   PyFile *entry = require_file(self);
   if (!entry->readable) {
-    py_throw("OSError", "not readable");
+    zxv_throw(zx_call(unsupported_type, zx_truth(zx_get(self, "$raw"))
+                                            ? "File not open for reading"
+                                        : entry->binary ? "read"
+                                                        : "not readable"));
+  }
+  /* Another handle can extend a regular file after the last read hit EOF. */
+  if (feof(entry->file) && !ferror(entry->file)) {
+    clearerr(entry->file);
   }
   Value size = zx_get(args, 0);
   long limit = py_absent(size) ? -1 : integer_arg(size);
@@ -231,7 +282,10 @@ static Value write_file(Value self, Value args) {
   check_arity(args, 1, 1);
   PyFile *entry = require_file(self);
   if (!entry->writable) {
-    py_throw("OSError", "not writable");
+    zxv_throw(zx_call(unsupported_type, zx_truth(zx_get(self, "$raw"))
+                                            ? "File not open for writing"
+                                        : entry->binary ? "write"
+                                                        : "not writable"));
   }
   Value value = zx_get(args, 0);
   if (entry->binary) {
@@ -522,6 +576,7 @@ static Value open_file(Value unused, Value args) {
   zx_set(self, "write", zxv_bind(write_file, self));
   zx_set(self, "seek", zxv_bind(seek_file, self));
   zx_set(self, "tell", zxv_bind(tell_file, self));
+  zx_set(self, "truncate", zxv_bind(truncate_file, self));
   zx_set(self, "flush", zxv_bind(flush_file, self));
   zx_set(self, "close", zxv_bind(close_file, self));
   zx_set(self, "__enter__", zxv_bind(enter_file, self));
@@ -530,6 +585,19 @@ static Value open_file(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
+  Value types = zxv_import("./exceptions.c", "types");
+  Value state = zx_object();
+  unsupported_type = zxv_bind(unsupported, state);
+  Value error = unsupported_type;
+  zx_set(state, "type", error);
+  zx_set(error, "kind", "UnsupportedOperation");
+  zx_set(error, "__name__", "UnsupportedOperation");
+  zx_set(error, "__module__", "io");
+  zx_set(error, "__base__", zx_get(types, "OSError"));
+  zx_set(error, "__bases__",
+         py_tuple_from_array(
+             zx_list(zx_get(types, "OSError"), zx_get(types, "ValueError"))));
+  zxv_export("_UnsupportedOperation", error);
   zxv_export("_filesystem", zxv_bind(filesystem, zx_null()));
   zxv_export("input", zxv_bind(input_line, zx_null()));
   zxv_export("open", zxv_bind(open_file, zx_null()));
