@@ -91,3 +91,11 @@ conversion. Integral floating-point provenance is still limited by the shared
 value representation. Package and six-frontend consumer verification are
 recorded with the SDK milestone; these focused checks alone do not establish
 complete Python or Requests conformance.
+
+# Public digest constructors
+
+`hashlib.c` reuses the existing Python BLAKE2 and SHA-3 adapters, including
+SHAKE output lengths, buffer handling and copy semantics. CPython 3.13.5's
+`Lib/hashlib.py` and direct constructor probes distinguish the canonical
+names from case-insensitive provider aliases. The advertised sets include
+only implemented algorithms. No provider or hash core is duplicated.

@@ -196,12 +196,66 @@ static ZxCryptoHash lookup(Value name, Value error) {
   return (ZxCryptoHash)-1;
 }
 
+/* hashlib.new accepts the exact public spelling or a provider alias. Keep
+ * BLAKE2 options on the public constructors, just as CPython does. */
+static Value extended_hash(Value constructors, Value name, Value args, size_t n,
+                           Value kw) {
+  if (py_absent(constructors) || !zxv_is_string(name)) {
+    return zx_undefined();
+  }
+  static const char *const aliases[][3] = {{"blake2b", "blake2b512", "blake2b-512"},
+                                           {"blake2s", "blake2s256", "blake2s-256"},
+                                           {"sha3_224", "sha3-224", NULL},
+                                           {"sha3_256", "sha3-256", NULL},
+                                           {"sha3_384", "sha3-384", NULL},
+                                           {"sha3_512", "sha3-512", NULL},
+                                           {"shake_128", "shake-128", "shake128"},
+                                           {"shake_256", "shake-256", "shake256"}};
+  Value lower = py_lower(name);
+  for (size_t i = 0; i < sizeof aliases / sizeof *aliases; i++) {
+    int direct = zx_equal(name, aliases[i][0]);
+    if (!direct && !zx_equal(lower, aliases[i][1]) &&
+        (!aliases[i][2] || !zx_equal(lower, aliases[i][2]))) {
+      continue;
+    }
+    Value forwarded = zx_array();
+    if (n > 1) {
+      zxv_append(forwarded, zx_get(args, 1));
+    }
+    if (!py_absent(kw)) {
+      if (!direct) {
+        static const char *const fields[] = {"name", "data", "usedforsecurity"};
+        py_validate_keywords(kw, n, fields, 3);
+      }
+      Value keys = zxv_keys(kw), options = zx_object();
+      for (size_t k = 0; k < (size_t)zx_length(keys); k++) {
+        Value key = zx_get(keys, k);
+        if (!zx_equal(key, "name")) {
+          zx_set(options, key, zx_get(kw, key));
+        } else if (n) {
+          py_throw("TypeError", "multiple values for argument 'name'");
+        }
+      }
+      zxv_append(forwarded, zx_props("$keywords", options));
+    }
+    return zxv_call(zx_get(constructors, aliases[i][0]), forwarded);
+  }
+  return zx_undefined();
+}
+
 static Value make_hash(Value spec, Value args) {
   static const char *const fields[] = {"name", "data", "usedforsecurity", "string"};
   Value kw, kind = zx_get(spec, "algorithm");
   size_t n = py_split_args(args, &kw), offset = py_absent(kind) ? 1 : 0;
   if (n > offset + 1) {
     py_throw("TypeError", "too many positional arguments");
+  }
+  if (offset) {
+    Value name = py_require_arg(args, n, 0, kw, "name");
+    Value result = extended_hash(zx_get(spec, "constructors"), name, args, n, kw);
+    if (!zx_equal(result, zx_undefined())) {
+      return result;
+    }
   }
   py_validate_keywords(kw, n, fields + 1 - offset, 3 + offset);
   ZxCryptoHash which =
@@ -316,6 +370,18 @@ static void zx_module_init(void) {
       "export declare const sha256: (data?: Uint8Array) => HashState;\n"
       "export declare const sha384: (data?: Uint8Array) => HashState;\n"
       "export declare const sha512: (data?: Uint8Array) => HashState;\n"
+      "export interface ShakeState { readonly name: string; readonly digest_size: "
+      "number; readonly block_size: number; update(data: Uint8Array): void; "
+      "digest(length: number): Uint8Array; hexdigest(length: number): string; copy(): "
+      "ShakeState; }\n"
+      "export declare const blake2b: (data?: Uint8Array) => HashState;\n"
+      "export declare const blake2s: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha3_224: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha3_256: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha3_384: (data?: Uint8Array) => HashState;\n"
+      "export declare const sha3_512: (data?: Uint8Array) => HashState;\n"
+      "export declare const shake_128: (data?: Uint8Array) => ShakeState;\n"
+      "export declare const shake_256: (data?: Uint8Array) => ShakeState;\n"
       "export declare const _hashlib: Record<string, any>;\n"
       "export declare const _md5: Record<string, any>;\n"
       "export declare const _sha1: Record<string, any>;\n"
@@ -328,7 +394,9 @@ static void zx_module_init(void) {
   zx_set(error, "__module__", "_hashlib");
   Value registry = zx_import("./exception_registry.c", "registry");
   zx_set(error, "__base__", zx_get(zx_get(registry, "types"), "ValueError"));
-  Value create = zxv_bind(make_hash, zx_props("type", type));
+  Value constructors = zx_object();
+  Value create =
+      zxv_bind(make_hash, zx_props("type", type, "constructors", constructors));
   Value low =
       zx_props("__name__", "_hashlib", "HASH", type, "UnsupportedDigestmodError", error,
                "new", zxv_bind(make_hash, zx_props("type", type, "error", error)));
@@ -350,6 +418,26 @@ static void zx_module_init(void) {
     zx_set(m, classes[i], cls);
     zx_set(m, name, constructor(cls, i, zxv_string(label), name));
   }
+  zx_set(constructors, "blake2b", zxv_import("./blake2.c", "blake2b"));
+  zx_set(constructors, "blake2s", zxv_import("./blake2.c", "blake2s"));
+  zx_set(constructors, "sha3_224", zxv_import("./sha3.c", "sha3_224"));
+  zx_set(constructors, "sha3_256", zxv_import("./sha3.c", "sha3_256"));
+  zx_set(constructors, "sha3_384", zxv_import("./sha3.c", "sha3_384"));
+  zx_set(constructors, "sha3_512", zxv_import("./sha3.c", "sha3_512"));
+  zx_set(constructors, "shake_128", zxv_import("./sha3.c", "shake_128"));
+  zx_set(constructors, "shake_256", zxv_import("./sha3.c", "shake_256"));
+  Value extra = zxv_keys(constructors);
+  for (size_t i = 0; i < (size_t)zx_length(extra); i++) {
+    zxv_append(algorithms, zx_get(extra, i));
+  }
+  zxv_export("blake2b", zx_get(constructors, "blake2b"));
+  zxv_export("blake2s", zx_get(constructors, "blake2s"));
+  zxv_export("sha3_224", zx_get(constructors, "sha3_224"));
+  zxv_export("sha3_256", zx_get(constructors, "sha3_256"));
+  zxv_export("sha3_384", zx_get(constructors, "sha3_384"));
+  zxv_export("sha3_512", zx_get(constructors, "sha3_512"));
+  zxv_export("shake_128", zx_get(constructors, "shake_128"));
+  zxv_export("shake_256", zx_get(constructors, "shake_256"));
   zxv_export("create", create);
   zxv_export("file_digest", zxv_bind(file_digest, create));
   zxv_export("algorithms_available", zxv_new_set(algorithms));
