@@ -341,6 +341,20 @@ export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
 
+export declare function _recv(...args: any[]): any;
+
+export declare function _send(...args: any[]): any;
+
+export declare function _shutdown(...args: any[]): any;
+
+export declare function _setsockopt(...args: any[]): any;
+
+export declare function _getsockopt(...args: any[]): any;
+
+export declare function _socketpair(...args: any[]): any;
+
+export declare function _socket(...args: any[]): any;
+
 export declare function _epoll_wait(...args: any[]): any;
 
 export declare function _epoll_ctl(...args: any[]): any;

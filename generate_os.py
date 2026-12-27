@@ -108,7 +108,8 @@ def source():
     lines += ['  zxv_export("fspath", zxv_bind(path_value, zx_null()));',
               '  zxv_export("error", zx_get(zxv_import("./exceptions.c", "types"), "OSError"));']
     lines.append('  zxv_export("_python_numeric", zxv_bind(os_numeric, zx_null()));')
-    for op in ('fcntl', 'flock', 'select', 'poll', 'epoll_create', 'epoll_ctl', 'epoll_wait'):
+    for op in ('fcntl', 'flock', 'select', 'poll', 'epoll_create', 'epoll_ctl', 'epoll_wait',
+               'socket', 'socketpair', 'getsockopt', 'setsockopt', 'shutdown', 'send', 'recv'):
         lines.append(f'  zxv_export("_{op}", zxv_bind(os_file_control, zx("{op}")));')
     lines.append('  zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));')
     lines.append('  zxv_export("DirEntry", os_entry_class());')

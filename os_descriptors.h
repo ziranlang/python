@@ -7,6 +7,7 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
+#include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
@@ -78,7 +79,9 @@ static Value os_path_descriptor(Value op, Value args) {
 }
 
 static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset) {
-  int writing = zx_equal(op, "write") || zx_equal(op, "pwrite");
+  int sending = zx_equal(op, "send"), receiving = zx_equal(op, "recv");
+  int flags = sending || receiving ? wait_integer(offset) : 0;
+  int writing = sending || zx_equal(op, "write") || zx_equal(op, "pwrite");
   int positioned = zx_equal(op, "pread") || zx_equal(op, "pwrite");
   long pos = positioned ? integer_arg(offset) : 0;
   size_t n;
@@ -100,8 +103,19 @@ static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset) {
       py_throw("MemoryError", "cannot allocate read buffer");
     }
   }
-  ssize_t result = writing ? __c_fd_write(fd, bytes, n, pos, positioned)
-                           : __c_fd_read(fd, bytes, n, pos, positioned);
+  ssize_t result;
+  if (sending) {
+    result = send(fd, bytes, n, flags | MSG_NOSIGNAL);
+  } else if (receiving) {
+    result = recv(fd, bytes, n, flags);
+    /* MSG_TRUNC can report a packet size larger than the copied payload. */
+    if (result > 0 && (size_t)result > n) {
+      result = n;
+    }
+  } else {
+    result = writing ? __c_fd_write(fd, bytes, n, pos, positioned)
+                     : __c_fd_read(fd, bytes, n, pos, positioned);
+  }
   int code = errno;
   Value value = result < 0 || writing ? zx(result) : py_make_bytes(bytes, result);
   free(bytes);
@@ -294,6 +308,33 @@ static Value os_fd_call(Value op, Value args) {
     }
   }
   int fd = wait_integer(first);
+  if (zx_equal(op, "socket") || zx_equal(op, "socketpair")) {
+    int domain = fd, type = wait_integer(second) | SOCK_CLOEXEC;
+    int protocol = wait_integer(third);
+    if (zx_equal(op, "socket")) {
+      return os_checked(socket(domain, type, protocol), 1);
+    }
+    int pair[2];
+    if (socketpair(domain, type, protocol, pair)) {
+      return os_failure(errno, zx_null());
+    }
+    return py_tuple_from_array(zx_list(pair[0], pair[1]));
+  }
+  if (zx_equal(op, "getsockopt") || zx_equal(op, "setsockopt")) {
+    int level = wait_integer(second), name = wait_integer(third), value;
+    socklen_t size = sizeof value;
+    if (zx_equal(op, "setsockopt")) {
+      value = wait_integer(fourth);
+      return os_checked(setsockopt(fd, level, name, &value, size), 0);
+    }
+    if (getsockopt(fd, level, name, &value, &size)) {
+      return os_failure(errno, zx_null());
+    }
+    return zx(value);
+  }
+  if (zx_equal(op, "shutdown")) {
+    return os_checked(shutdown(fd, wait_integer(second)), 0);
+  }
   if (zx_equal(op, "timerfd_create")) {
     return os_checked(timerfd_create(fd, os_default_int(second, 0) | TFD_CLOEXEC), 1);
   }
@@ -330,7 +371,7 @@ static Value os_fd_call(Value op, Value args) {
     return zx_null();
   }
   if (zx_equal(op, "read") || zx_equal(op, "write") || zx_equal(op, "pread") ||
-      zx_equal(op, "pwrite")) {
+      zx_equal(op, "pwrite") || zx_equal(op, "send") || zx_equal(op, "recv")) {
     return os_transfer_bytes(op, fd, second, third);
   }
   if (zx_equal(op, "readv") || zx_equal(op, "writev") || zx_equal(op, "preadv") ||

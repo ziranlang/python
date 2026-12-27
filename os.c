@@ -93,6 +93,13 @@ static void zx_module_init(void) {
   zxv_export("_epoll_create", zxv_bind(os_file_control, zx("epoll_create")));
   zxv_export("_epoll_ctl", zxv_bind(os_file_control, zx("epoll_ctl")));
   zxv_export("_epoll_wait", zxv_bind(os_file_control, zx("epoll_wait")));
+  zxv_export("_socket", zxv_bind(os_file_control, zx("socket")));
+  zxv_export("_socketpair", zxv_bind(os_file_control, zx("socketpair")));
+  zxv_export("_getsockopt", zxv_bind(os_file_control, zx("getsockopt")));
+  zxv_export("_setsockopt", zxv_bind(os_file_control, zx("setsockopt")));
+  zxv_export("_shutdown", zxv_bind(os_file_control, zx("shutdown")));
+  zxv_export("_send", zxv_bind(os_file_control, zx("send")));
+  zxv_export("_recv", zxv_bind(os_file_control, zx("recv")));
   zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));
   zxv_export("DirEntry", os_entry_class());
   zxv_export("stat", zxv_bind(os_read_stat, zx("stat")));
