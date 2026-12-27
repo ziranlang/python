@@ -143,6 +143,7 @@
       "py_args.h",
       "py_slice.h",
       "py_values.h",
+      "py_warnings.h",
       "py_json_error.h",
       "mimetypes_defaults.h",
       "compat_pickle_data.h",

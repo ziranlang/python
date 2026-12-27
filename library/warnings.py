@@ -3,7 +3,7 @@
 Licensed as CPython: see ../LICENSE-CPython.txt.
 """
 import sys
-from _warnings import _caller
+from _warnings import _caller, _source_line
 
 __all__ = ["warn", "warn_explicit", "showwarning",
            "formatwarning", "filterwarnings", "simplefilter",
@@ -45,8 +45,9 @@ def _showwarnmsg_impl(msg):
 
 def _formatwarnmsg_impl(msg):
     s = f"{msg.filename}:{msg.lineno}: {msg.category.__name__}: {msg.message}\n"
-    if msg.line:
-        s += "  %s\n" % msg.line.strip()
+    line = msg.line if msg.line is not None else _source_line(msg.filename, msg.lineno)
+    if line:
+        s += "  %s\n" % line.strip()
     return s
 
 
