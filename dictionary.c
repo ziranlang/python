@@ -418,6 +418,14 @@ static int plain_map(Value self, Value key) {
   return py_absent(marked) || zx_truth(marked);
 }
 
+/* Whether a write of KEY can go to the Map alone. While the table matches the Map, a
+   write keeps both in step, or every later whole-view read would compare them all.
+   NaN differs from itself, so only the table can tell two of them apart. */
+static int map_ahead(Value self, Value key) {
+  return plain_map(self, key) && zx_equal(key, key) &&
+         !zx_equal(zx_get(self, "$changes"), zxv_table_changes(zx_get(self, "$native")));
+}
+
 static Value getitem(Value self, Value args) {
   positional(args, zx("getitem"), 1, 1);
   Value key = zx_get(args, 0);
@@ -435,8 +443,7 @@ static Value getitem(Value self, Value args) {
 static Value setitem(Value self, Value args) {
   positional(args, zx("setitem"), 2, 2);
   Value key = zx_get(args, 0), value = zx_get(args, 1);
-  /* NaN differs from itself, so only the table can tell two of them apart. */
-  if (plain_map(self, key) && zx_equal(key, key)) {
+  if (map_ahead(self, key)) {
     zx_method(zx_get(self, "$native"), "set", key, value);
     return zx_null();
   }
@@ -447,7 +454,7 @@ static Value setitem(Value self, Value args) {
 static Value delitem(Value self, Value args) {
   positional(args, zx("delitem"), 1, 1);
   Value key = zx_get(args, 0);
-  if (plain_map(self, key)) {
+  if (map_ahead(self, key)) {
     Value native = zx_get(self, "$native");
     if (!zx_truth(zx_method(native, "has", key))) {
       py_throw_values(zx("KeyError"), key);
