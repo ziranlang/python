@@ -381,6 +381,46 @@ static void unicode_error(Value result, Value name, Value args) {
   zx_set(result, "__str__", zxv_bind(unicode_error_text, result));
 }
 
+/* BlockingIOError takes a write count in the filename position for numeric
+ * arguments. Keep the original arguments even when __index__ converts it. */
+static int write_count(Value error, Value value) {
+  if (py_absent(value)) {
+    return 0;
+  }
+  if (!py_is_real(value) && !zx_equal(zxv_typeof(value), "bigint")) {
+    if (!zx_equal(zxv_typeof(zx_get(value, "__index__")), "function")) {
+      return 0;
+    }
+    value = zxv_method0(value, "__index__");
+    if (py_is_float(value) ||
+        (!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean") &&
+         !zx_equal(zxv_typeof(value), "bigint"))) {
+      py_throw_val("TypeError", zx_join("__index__ returned non-int (type ",
+                                        py_type_name(value), ")"));
+    }
+  }
+  if (py_is_float(value)) {
+    py_throw("TypeError", "'float' object cannot be interpreted as an integer");
+  }
+  if (zx_equal(zxv_typeof(value), "bigint")) {
+    char *text = py_cstr(zxv_to_string(value), NULL);
+    const char *digits = text + (text[0] == '-');
+    const char *limit = text[0] == '-' ? "9223372036854775808" : "9223372036854775807";
+    int overflow =
+        strlen(digits) > 19 || (strlen(digits) == 19 && strcmp(digits, limit) > 0);
+    free(text);
+    if (overflow) {
+      py_throw("ValueError", "cannot fit 'int' into an index-sized integer");
+    }
+  } else {
+    value = zx(zx_number(value));
+  }
+  if (!zx_equal(value, -1)) {
+    zx_set(error, "characters_written", value);
+  }
+  return 1;
+}
+
 static Value construct(Value name, Value args) {
   Value family = zx_null(), keywords = zxv_undefined();
   if (zx_equal(name, "NameError") || zx_equal(name, "UnboundLocalError")) {
@@ -427,10 +467,17 @@ static Value construct(Value name, Value args) {
     int whole = n > 1 && n < 6;
     zx_set(result, "errno", whole ? message : zx_null());
     zx_set(result, "strerror", whole ? zx_get(values, 1) : zx_null());
-    zx_set(result, "filename", whole && n > 2 ? zx_get(values, 2) : zx_null());
+    Value file = whole && n > 2 ? zx_get(values, 2) : zx_null();
+    if (zx_equal(name, "BlockingIOError") && write_count(result, file)) {
+      file = zx_null();
+    }
+    zx_set(result, "filename", file);
+    zx_set(result, "filename2",
+           !py_absent(file) && n > 4 ? zx_get(values, 4) : zx_null());
     if (whole) {
-      zx_set(result, "filename2", n > 4 ? zx_get(values, 4) : zx_null());
-      zx_set(result, "args", py_tuple_from_array(zxv_range(args, 0, 2)));
+      if (!py_absent(file)) {
+        zx_set(result, "args", py_tuple_from_array(zxv_range(args, 0, 2)));
+      }
       zx_set(result, "__str__", zxv_bind(system_error_text, result));
     }
   }
