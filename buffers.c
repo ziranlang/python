@@ -21,7 +21,8 @@ static Value checked_byte(Value value) {
 
 static int length(Value self) {
   if (zx_truth(zx_get(self, "$released"))) {
-    py_throw("ValueError", "operation forbidden on released memoryview object");
+    py_throw_val("ValueError", zx_join("operation forbidden on released ",
+                                       py_type_name(self), " object"));
   }
   return (int)zx_number(zx_get(self, "$count"));
 }
@@ -676,7 +677,10 @@ static Value make_view(Value context, Value args) {
     py_throw("TypeError", "expected a buffer");
   }
   if (zx_truth(zx_get(object, "$view"))) {
-    return alias_view(object, 0);
+    /* The exporter may be a different type, for example PickleBuffer. */
+    Value result = alias_view(object, 0);
+    zx_set(result, "$type", zx_get(context, "type"));
+    return result;
   }
   int writable = zx_truth(zx_get(object, "$buffer"));
   if (!writable && !py_is_bytes(object)) {
