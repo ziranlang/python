@@ -116,3 +116,18 @@ entry type queries, inode identity, symbolic links, separate stat caches and
 iterator closure. Enumeration snapshots names and checks each entry when
 consumed. It does not implement directory descriptors, physical block counts
 or device metadata absent from the portable file model.
+
+# File descriptors
+
+`os_descriptors.h` uses the C99 descriptor table, vector I/O, transfer and
+channel operations inside `builtin_io.c`. A Python stream holds its own inode
+reference and synchronizes its cursor with the shared open file description.
+Duplicates can outlive the original stream. Positioned I/O leaves that cursor
+alone. Python event counters cross the Value boundary in two 32-bit words.
+
+The reference is CPython 3.13.5 on x86-64 Linux. `generate_os.py` records
+argument layouts and C-locale error messages. Executable comparisons cover
+shared offsets, short scatter reads, nonblocking pipes, counter overflow,
+relative open, resizing and descriptor errors. The virtual table has a finite
+slot limit. A blocking wait requiring another concurrent guest cannot complete
+in the single-threaded provider. `fstat` requires a file-backed description.

@@ -173,6 +173,78 @@ export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
 
+export declare function pwritev(...args: any[]): any;
+
+export declare function preadv(...args: any[]): any;
+
+export declare function writev(...args: any[]): any;
+
+export declare function readv(...args: any[]): any;
+
+export declare function sendfile(...args: any[]): any;
+
+export declare function copy_file_range(...args: any[]): any;
+
+export declare function strerror(...args: any[]): any;
+
+export declare function isatty(...args: any[]): any;
+
+export declare function fdatasync(...args: any[]): any;
+
+export declare function fsync(...args: any[]): any;
+
+export declare function ftruncate(...args: any[]): any;
+
+export declare function truncate(...args: any[]): any;
+
+export declare function posix_fallocate(...args: any[]): any;
+
+export declare function posix_fadvise(...args: any[]): any;
+
+export declare function fchdir(...args: any[]): any;
+
+export declare function fchmod(...args: any[]): any;
+
+export declare function access(...args: any[]): any;
+
+export declare function set_inheritable(...args: any[]): any;
+
+export declare function get_inheritable(...args: any[]): any;
+
+export declare function set_blocking(...args: any[]): any;
+
+export declare function get_blocking(...args: any[]): any;
+
+export declare function eventfd_write(...args: any[]): any;
+
+export declare function eventfd_read(...args: any[]): any;
+
+export declare function eventfd(...args: any[]): any;
+
+export declare function pipe2(...args: any[]): any;
+
+export declare function pipe(...args: any[]): any;
+
+export declare function dup2(...args: any[]): any;
+
+export declare function dup(...args: any[]): any;
+
+export declare function lseek(...args: any[]): any;
+
+export declare function pwrite(...args: any[]): any;
+
+export declare function pread(...args: any[]): any;
+
+export declare function write(...args: any[]): any;
+
+export declare function read(...args: any[]): any;
+
+export declare function closerange(...args: any[]): any;
+
+export declare function close(...args: any[]): any;
+
+export declare function open(...args: any[]): any;
+
 export declare function link(...args: any[]): any;
 
 export declare function symlink(...args: any[]): any;

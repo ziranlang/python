@@ -21,6 +21,12 @@ static Value os_stat_records(Value unused, Value args) {
   return zx_null();
 }
 
+typedef struct {
+  const char *name;
+  int required, positional, named;
+  const char *keys[5];
+} OsSignature;
+
 static Value os_mask(Value op, Value args) {
   return zx_call(OS_FS, op, wait_integer(os_argument(op, "mask", args)));
 }

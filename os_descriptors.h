@@ -1,0 +1,357 @@
+#ifndef ZIRAN_PY_OS_DESCRIPTORS_H
+#define ZIRAN_PY_OS_DESCRIPTORS_H
+
+#include "os_errors.h"
+#include "os_posix.h"
+#include <sys/eventfd.h>
+#include <sys/sendfile.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+/* This file is included by builtin_io.c, which owns the image's file table.
+ * All data, offsets and endpoint state live in the C99 descriptor layer. */
+static Value os_message(int code) {
+  if (code >= 0 && (size_t)code < sizeof os_messages / sizeof os_messages[0]) {
+    return zx(os_messages[code]);
+  }
+  return zx_join("Unknown error ", py_digits(code));
+}
+
+static Value os_failure(int code, Value path) {
+  Value types = zxv_import("./exceptions.c", "types");
+  Value error = zx_get(types, "OSError"), message = os_message(code);
+  zxv_throw(py_absent(path) ? zx_call(error, code, message)
+                            : zx_call(error, code, message, path));
+  return zx_null();
+}
+
+static Value os_checked(long result, int returns_number) {
+  if (result < 0) {
+    return os_failure(errno, zx_null());
+  }
+  return returns_number ? zx(result) : zx_null();
+}
+
+static int os_default_int(Value value, int initial) {
+  return zx_equal(value, zx_undefined()) ? initial : wait_integer(value);
+}
+
+static Value os_path_descriptor(Value op, Value args) {
+  Value source = zx_get(args, 0);
+  int creating = zx_equal(op, "open"), testing = zx_equal(op, "access");
+  int flags = wait_integer(zx_get(args, 1));
+  if (!creating && !testing && zxv_is_number(source)) {
+    return os_checked(ftruncate(wait_integer(source), flags), 0);
+  }
+  Value dir = zx_get(args, creating ? 3 : 2);
+  int dirfd = py_absent(dir) ? AT_FDCWD : wait_integer(dir);
+  int mode = creating ? os_default_int(zx_get(args, 2), 0777) : 0;
+  char *path = path_name(source);
+  int result;
+  if (testing) {
+    int how = zx_truth(zx_get(args, 3)) ? AT_EACCESS : 0;
+    Value follow = zx_get(args, 4);
+    if (!zx_equal(follow, zx_undefined()) && !zx_truth(follow)) {
+      how |= AT_SYMLINK_NOFOLLOW;
+    }
+    result = faccessat(dirfd, path, flags, how);
+  } else if (creating) {
+    result = __c_fd_open(dirfd, path, flags | O_CLOEXEC, (mode_t)mode);
+  } else {
+    result = truncate(path, flags);
+  }
+  int code = errno;
+  free(path);
+  if (testing) {
+    return zx_bool(!result);
+  }
+  if (result < 0) {
+    return os_failure(code, source);
+  }
+  return creating ? zx(result) : zx_null();
+}
+
+static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset) {
+  int writing = zx_equal(op, "write") || zx_equal(op, "pwrite");
+  int positioned = zx_equal(op, "pread") || zx_equal(op, "pwrite");
+  long pos = positioned ? integer_arg(offset) : 0;
+  size_t n;
+  unsigned char *bytes;
+  if (writing) {
+    buffer = py_contiguous_bytes(buffer);
+    if (!py_is_bytes(buffer)) {
+      py_throw("TypeError", "a bytes-like object is required");
+    }
+    bytes = py_bytes_data(buffer, &n);
+  } else {
+    int count = wait_integer(buffer);
+    if (count < 0) {
+      return os_failure(EINVAL, zx_null());
+    }
+    n = (size_t)count;
+    bytes = malloc(n ? n : 1);
+    if (!bytes) {
+      py_throw("MemoryError", "cannot allocate read buffer");
+    }
+  }
+  ssize_t result = writing ? __c_fd_write(fd, bytes, n, pos, positioned)
+                           : __c_fd_read(fd, bytes, n, pos, positioned);
+  int code = errno;
+  Value value = result < 0 || writing ? zx(result) : py_make_bytes(bytes, result);
+  free(bytes);
+  return result < 0 ? os_failure(code, zx_null()) : value;
+}
+
+/* Validate every buffer before touching the descriptor. Scatter only the
+ * bytes actually read, preserving the unused tail of the last buffer. */
+static Value os_vectors(Value op, int fd, Value buffers, Value offset, Value flags) {
+  int writing = zx_equal(op, "writev") || zx_equal(op, "pwritev");
+  int positioned = zx_equal(op, "preadv") || zx_equal(op, "pwritev");
+  int options = os_default_int(flags, 0);
+  long pos = positioned ? integer_arg(offset) : -1;
+  if (!zxv_is_array(buffers)) {
+    py_throw("TypeError", "buffers must be a sequence");
+  }
+  size_t count = zx_length(buffers), total = 0;
+  if (count > IOV_MAX) {
+    return os_failure(EINVAL, zx_null());
+  }
+  Value snapshots = zx_array();
+  for (size_t i = 0; i < count; i++) {
+    Value item = zx_get(buffers, i);
+    if (!writing && !py_absent(item) && zx_truth(zx_get(item, "$readonly"))) {
+      py_throw("BufferError", "memoryview: underlying buffer is not writable");
+    }
+    if (!writing && py_is_bytes(item)) {
+      py_throw("BufferError", "Object is not writable.");
+    }
+    if (!writing && (py_absent(item) || !zx_truth(zx_get(item, "$buffer")))) {
+      py_throw("TypeError", "a writable bytes-like object is required");
+    }
+    Value bytes = py_contiguous_bytes(item);
+    if (!py_is_bytes(bytes)) {
+      py_throw("TypeError", "a bytes-like object is required");
+    }
+    size_t size = zx_length(bytes);
+    if (size > INT_MAX - total) {
+      return os_failure(EINVAL, zx_null());
+    }
+    total += size;
+    zxv_append(snapshots, bytes);
+  }
+  struct iovec *list = calloc(count ? count : 1, sizeof *list);
+  unsigned char *data = malloc(total ? total : 1);
+  if (!list || !data) {
+    free(list);
+    free(data);
+    py_throw("MemoryError", "cannot allocate vector buffer");
+  }
+  size_t at = 0;
+  for (size_t i = 0; i < count; i++) {
+    Value bytes = zx_get(snapshots, i);
+    list[i].iov_base = data + at;
+    list[i].iov_len = zx_length(bytes);
+    if (writing) {
+      for (size_t j = 0; j < list[i].iov_len; j++) {
+        data[at + j] = (unsigned char)zx_number(zx_get(bytes, j));
+      }
+    }
+    at += list[i].iov_len;
+  }
+  ssize_t done = __c_vector_io2(fd, list, count, pos, options, writing);
+  int code = errno;
+  if (!writing && done > 0) {
+    at = 0;
+    for (size_t i = 0; i < count && at < (size_t)done; i++) {
+      Value item = zx_get(buffers, i), out = zx_get(item, "$data");
+      int start = zx_number(zx_get(item, "$start"));
+      for (size_t j = 0; j < list[i].iov_len && at < (size_t)done; j++) {
+        zx_set(out, start + j, data[at++]);
+      }
+    }
+  }
+  free(data);
+  free(list);
+  return done < 0 ? os_failure(code, zx_null()) : zx(done);
+}
+
+/* The Python counter can exceed both signed int and the exact range of a
+ * double. Convert one 32-bit word at a time across the Value boundary. */
+static uint64_t os_counter_arg(Value number, int initial) {
+  Value integer = zxv_builtin(114);
+  if (!zx_equal(zxv_typeof(number), "bigint")) {
+    if (!py_is_real(number) || py_is_float(number)) {
+      py_throw("TypeError", "an integer is required");
+    }
+    number = zx_call(integer, zx_number(number));
+  }
+  if (zxv_integer_less(number, zx_call(integer, 0))) {
+    py_throw("ValueError", "value must be positive");
+  }
+  Value word = zx_call(integer, 32);
+  Value limit = zxv_integer_shift_left(zx_call(integer, 1), word);
+  Value high = zxv_integer_shift_right(number, word);
+  if (initial && !zxv_integer_less(number, limit)) {
+    py_throw("OverflowError", "Python int too large for C unsigned int");
+  }
+  if (!zxv_integer_less(high, limit)) {
+    py_throw("OverflowError", "int too big to convert");
+  }
+  uint32_t hi = zx_number(zxv_digits(high, 10));
+  uint32_t lo = zx_number(zxv_digits(zxv_integer_remainder(number, limit), 10));
+  return ((uint64_t)hi << 32) | lo;
+}
+
+static Value os_counter_value(uint64_t number) {
+  uint32_t hi = number >> 32, lo = number;
+  if (hi < (1u << 21)) {
+    return zx(hi * 4294967296.0 + lo);
+  }
+  Value integer = zxv_builtin(114);
+  Value high = zxv_integer_shift_left(zx_call(integer, hi), zx_call(integer, 32));
+  return zxv_integer_add(high, zx_call(integer, lo));
+}
+
+static Value os_fd_call(Value op, Value args) {
+  Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
+  Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "open") || zx_equal(op, "access") || zx_equal(op, "truncate")) {
+    return os_path_descriptor(op, args);
+  }
+  if (zx_equal(op, "pipe") || zx_equal(op, "pipe2")) {
+    int pair[2];
+    int flags = zx_equal(op, "pipe") ? O_CLOEXEC : wait_integer(first);
+    if (pipe2(pair, flags)) {
+      return os_failure(errno, zx_null());
+    }
+    return py_tuple_from_array(zx_list(pair[0], pair[1]));
+  }
+  if (zx_equal(op, "eventfd")) {
+    unsigned initial = os_counter_arg(first, 1);
+    return os_checked(eventfd(initial, os_default_int(second, EFD_CLOEXEC)), 1);
+  }
+  int sync = zx_equal(op, "fsync") || zx_equal(op, "fdatasync");
+  if (sync && !py_is_real(first) && !zx_equal(zxv_typeof(first), "bigint")) {
+    if (py_absent(first) || py_absent(zx_get(first, "fileno"))) {
+      py_throw("TypeError", "argument must be an int, or have a fileno() method.");
+    }
+    first = zx_method(first, "fileno");
+    if (!py_is_real(first) || py_is_float(first)) {
+      py_throw("TypeError", "fileno() returned a non-integer");
+    }
+  }
+  int fd = wait_integer(first);
+  if (zx_equal(op, "strerror")) {
+    return os_message(fd);
+  }
+  if (zx_equal(op, "eventfd_read")) {
+    eventfd_t value;
+    if (eventfd_read(fd, &value)) {
+      return os_failure(errno, zx_null());
+    }
+    return os_counter_value(value);
+  }
+  if (zx_equal(op, "eventfd_write")) {
+    return os_checked(eventfd_write(fd, os_counter_arg(second, 0)), 0);
+  }
+  if (zx_equal(op, "close")) {
+    return os_checked(close(fd), 0);
+  }
+  if (zx_equal(op, "closerange")) {
+    int high = wait_integer(second);
+    if (high > fd && high > 0) {
+      close_range(fd < 0 ? 0 : fd, high - 1, 0);
+    }
+    return zx_null();
+  }
+  if (zx_equal(op, "read") || zx_equal(op, "write") || zx_equal(op, "pread") ||
+      zx_equal(op, "pwrite")) {
+    return os_transfer_bytes(op, fd, second, third);
+  }
+  if (zx_equal(op, "readv") || zx_equal(op, "writev") || zx_equal(op, "preadv") ||
+      zx_equal(op, "pwritev")) {
+    return os_vectors(op, fd, second, third, fourth);
+  }
+  if (zx_equal(op, "lseek")) {
+    return os_checked(lseek(fd, integer_arg(second), wait_integer(third)), 1);
+  }
+  if (zx_equal(op, "dup")) {
+    return os_checked(__c_duplicate(fd, 0, FD_CLOEXEC), 1);
+  }
+  if (zx_equal(op, "dup2")) {
+    int to = wait_integer(second);
+    int inherit = zx_equal(third, zx_undefined()) || zx_truth(third);
+    return os_checked(inherit ? dup2(fd, to) : dup3(fd, to, O_CLOEXEC), 1);
+  }
+  if (zx_equal(op, "get_blocking") || zx_equal(op, "set_blocking")) {
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) {
+      return os_failure(errno, zx_null());
+    }
+    if (zx_equal(op, "get_blocking")) {
+      return zx_bool(!(flags & O_NONBLOCK));
+    }
+    return os_checked(
+        fcntl(fd, F_SETFL, zx_truth(second) ? flags & ~O_NONBLOCK : flags | O_NONBLOCK),
+        0);
+  }
+  if (zx_equal(op, "get_inheritable")) {
+    int flags = fcntl(fd, F_GETFD);
+    return flags < 0 ? os_failure(errno, zx_null()) : zx_bool(!(flags & FD_CLOEXEC));
+  }
+  if (zx_equal(op, "set_inheritable")) {
+    return os_checked(fcntl(fd, F_SETFD, zx_truth(second) ? 0 : FD_CLOEXEC), 0);
+  }
+  if (zx_equal(op, "isatty")) {
+    return zx_bool(isatty(fd));
+  }
+  if (zx_equal(op, "fchmod")) {
+    return os_checked(fchmod(fd, wait_integer(second)), 0);
+  }
+  if (zx_equal(op, "fchdir")) {
+    return os_checked(fchdir(fd), 0);
+  }
+  if (zx_equal(op, "ftruncate")) {
+    return os_checked(ftruncate(fd, integer_arg(second)), 0);
+  }
+  if (sync) {
+    if (fd < 0) {
+      py_throw_val("ValueError",
+                   zx_join("file descriptor cannot be a negative integer (",
+                           py_digits(fd), ")"));
+    }
+    return os_checked(zx_equal(op, "fsync") ? fsync(fd) : fdatasync(fd), 0);
+  }
+  if (zx_equal(op, "posix_fadvise") || zx_equal(op, "posix_fallocate")) {
+    long pos = integer_arg(second), length = integer_arg(third);
+    int code = zx_equal(op, "posix_fadvise")
+                   ? posix_fadvise(fd, pos, length, wait_integer(fourth))
+                   : posix_fallocate(fd, pos, length);
+    return code ? os_failure(code, zx_null()) : zx_null();
+  }
+  if (zx_equal(op, "copy_file_range")) {
+    long count = integer_arg(third);
+    if (count < 0) {
+      py_throw("ValueError", "negative value for 'count' not allowed");
+    }
+    off64_t from = py_absent(fourth) ? 0 : integer_arg(fourth);
+    off64_t to = py_absent(fifth) ? 0 : integer_arg(fifth);
+    return os_checked(copy_file_range(fd, py_absent(fourth) ? NULL : &from,
+                                      wait_integer(second),
+                                      py_absent(fifth) ? NULL : &to, count, 0),
+                      1);
+  }
+  if (zx_equal(op, "sendfile")) {
+    long count = integer_arg(fourth);
+    if (count < 0) {
+      return os_failure(EINVAL, zx_null());
+    }
+    off64_t from = py_absent(third) ? 0 : integer_arg(third);
+    return os_checked(
+        sendfile64(fd, wait_integer(second), py_absent(third) ? NULL : &from, count),
+        1);
+  }
+  py_throw("NotImplementedError", "unknown descriptor operation");
+  return zx_null();
+}
+#endif

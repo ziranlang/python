@@ -2,6 +2,47 @@
  * Keep these public ABI values independent of the build host. */
 #include "os_directory.h"
 
+static const OsSignature descriptor_signatures[] = {
+    {"open", 2, 3, 4, {"path", "flags", "mode", "dir_fd"}},
+    {"close", 1, 1, 1, {"fd"}},
+    {"closerange", 2, 2, 0, {NULL}},
+    {"read", 2, 2, 0, {NULL}},
+    {"write", 2, 2, 0, {NULL}},
+    {"pread", 3, 3, 0, {NULL}},
+    {"pwrite", 3, 3, 0, {NULL}},
+    {"lseek", 3, 3, 0, {NULL}},
+    {"dup", 1, 1, 0, {NULL}},
+    {"dup2", 2, 3, 3, {"fd", "fd2", "inheritable"}},
+    {"pipe", 0, 0, 0, {NULL}},
+    {"pipe2", 1, 1, 0, {NULL}},
+    {"eventfd", 1, 2, 2, {"initval", "flags"}},
+    {"eventfd_read", 1, 1, 1, {"fd"}},
+    {"eventfd_write", 2, 2, 2, {"fd", "value"}},
+    {"get_blocking", 1, 1, 0, {NULL}},
+    {"set_blocking", 2, 2, 0, {NULL}},
+    {"get_inheritable", 1, 1, 0, {NULL}},
+    {"set_inheritable", 2, 2, 0, {NULL}},
+    {"access", 2, 2, 5, {"path", "mode", "dir_fd", "effective_ids", "follow_symlinks"}},
+    {"fchmod", 2, 2, 2, {"fd", "mode"}},
+    {"fchdir", 1, 1, 1, {"fd"}},
+    {"posix_fadvise", 4, 4, 0, {NULL}},
+    {"posix_fallocate", 3, 3, 0, {NULL}},
+    {"truncate", 2, 2, 2, {"path", "length"}},
+    {"ftruncate", 2, 2, 0, {NULL}},
+    {"fsync", 1, 1, 1, {"fd"}},
+    {"fdatasync", 1, 1, 1, {"fd"}},
+    {"isatty", 1, 1, 0, {NULL}},
+    {"strerror", 1, 1, 0, {NULL}},
+    {"copy_file_range", 3, 5, 5, {"src", "dst", "count", "offset_src", "offset_dst"}},
+    {"sendfile", 4, 4, 4, {"out_fd", "in_fd", "offset", "count"}},
+    {"readv", 2, 2, 0, {NULL}},
+    {"writev", 2, 2, 0, {NULL}},
+    {"preadv", 3, 4, 0, {NULL}},
+    {"pwritev", 3, 4, 0, {NULL}},
+};
+
+#include "os_arguments.h"
+
 extern _Bool WCOREDUMP(int status);
 extern int WEXITSTATUS(int status);
 extern _Bool WIFCONTINUED(int status);
@@ -52,6 +93,42 @@ static void zx_module_init(void) {
   zxv_export("replace", zxv_bind(os_two_paths, zx("replace")));
   zxv_export("symlink", zxv_bind(os_two_paths, zx("symlink")));
   zxv_export("link", zxv_bind(os_two_paths, zx("link")));
+  zxv_export("open", zxv_bind(os_descriptor, zx(0)));
+  zxv_export("close", zxv_bind(os_descriptor, zx(1)));
+  zxv_export("closerange", zxv_bind(os_descriptor, zx(2)));
+  zxv_export("read", zxv_bind(os_descriptor, zx(3)));
+  zxv_export("write", zxv_bind(os_descriptor, zx(4)));
+  zxv_export("pread", zxv_bind(os_descriptor, zx(5)));
+  zxv_export("pwrite", zxv_bind(os_descriptor, zx(6)));
+  zxv_export("lseek", zxv_bind(os_descriptor, zx(7)));
+  zxv_export("dup", zxv_bind(os_descriptor, zx(8)));
+  zxv_export("dup2", zxv_bind(os_descriptor, zx(9)));
+  zxv_export("pipe", zxv_bind(os_descriptor, zx(10)));
+  zxv_export("pipe2", zxv_bind(os_descriptor, zx(11)));
+  zxv_export("eventfd", zxv_bind(os_descriptor, zx(12)));
+  zxv_export("eventfd_read", zxv_bind(os_descriptor, zx(13)));
+  zxv_export("eventfd_write", zxv_bind(os_descriptor, zx(14)));
+  zxv_export("get_blocking", zxv_bind(os_descriptor, zx(15)));
+  zxv_export("set_blocking", zxv_bind(os_descriptor, zx(16)));
+  zxv_export("get_inheritable", zxv_bind(os_descriptor, zx(17)));
+  zxv_export("set_inheritable", zxv_bind(os_descriptor, zx(18)));
+  zxv_export("access", zxv_bind(os_descriptor, zx(19)));
+  zxv_export("fchmod", zxv_bind(os_descriptor, zx(20)));
+  zxv_export("fchdir", zxv_bind(os_descriptor, zx(21)));
+  zxv_export("posix_fadvise", zxv_bind(os_descriptor, zx(22)));
+  zxv_export("posix_fallocate", zxv_bind(os_descriptor, zx(23)));
+  zxv_export("truncate", zxv_bind(os_descriptor, zx(24)));
+  zxv_export("ftruncate", zxv_bind(os_descriptor, zx(25)));
+  zxv_export("fsync", zxv_bind(os_descriptor, zx(26)));
+  zxv_export("fdatasync", zxv_bind(os_descriptor, zx(27)));
+  zxv_export("isatty", zxv_bind(os_descriptor, zx(28)));
+  zxv_export("strerror", zxv_bind(os_descriptor, zx(29)));
+  zxv_export("copy_file_range", zxv_bind(os_descriptor, zx(30)));
+  zxv_export("sendfile", zxv_bind(os_descriptor, zx(31)));
+  zxv_export("readv", zxv_bind(os_descriptor, zx(32)));
+  zxv_export("writev", zxv_bind(os_descriptor, zx(33)));
+  zxv_export("preadv", zxv_bind(os_descriptor, zx(34)));
+  zxv_export("pwritev", zxv_bind(os_descriptor, zx(35)));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx("/bin:/usr/bin"));

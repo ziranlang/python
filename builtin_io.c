@@ -52,7 +52,7 @@ static Value input_line(Value unused, Value args) {
  * contents, while each Python file object owns its cursor and lifetime. */
 typedef struct PyFile {
   FILE *file;
-  int binary, readable, writable;
+  int binary, readable, writable, fd;
   double id;
   struct PyFile *next;
 } PyFile;
@@ -74,7 +74,19 @@ static PyFile *require_file(Value self) {
   if (!entry) {
     py_throw("ValueError", "I/O operation on closed file");
   }
+  struct __c_description *description = __c_get_fd(entry->fd);
+  if (!description || description->file != entry->file->file) {
+    Value types = zxv_import("./exceptions.c", "types");
+    zxv_throw(zx_call(zx_get(types, "OSError"), 9, "Bad file descriptor"));
+  }
+  if (ftell(entry->file) != description->offset) {
+    fseek(entry->file, description->offset, SEEK_SET);
+  }
   return entry;
+}
+
+static void stream_position(PyFile *entry) {
+  __c_slots[entry->fd].description->offset = ftell(entry->file);
 }
 
 static void check_arity(Value args, int minimum, int maximum) {
@@ -91,8 +103,17 @@ static Value exit_file(Value self, Value args) {
   if (entry) {
     *link = entry->next;
     zx_set(self, "closed", zx_bool(1));
+    struct __c_description *d = __c_get_fd(entry->fd);
+    int valid = d && d->file == entry->file->file;
+    if (valid) {
+      close(entry->fd);
+    }
     int status = fclose(entry->file);
     free(entry);
+    if (!valid) {
+      Value types = zxv_import("./exceptions.c", "types");
+      zxv_throw(zx_call(zx_get(types, "OSError"), 9, "Bad file descriptor"));
+    }
     if (status) {
       py_throw("OSError", "file close failed");
     }
@@ -168,20 +189,9 @@ static Value truncate_file(Value self, Value args) {
   if (fflush(entry->file)) {
     py_throw("OSError", "file flush failed");
   }
-  __c_file *file = entry->file->file;
-  if ((size_t)length > file->capacity) {
-    unsigned char *data = realloc(file->data, (size_t)length);
-    if (!data) {
-      py_throw("MemoryError", "cannot extend file");
-    }
-    file->data = data;
-    file->capacity = length;
+  if (__c_resize_file(entry->file->file, length)) {
+    py_throw("MemoryError", "cannot extend file");
   }
-  if ((size_t)length > file->length) {
-    memset(file->data + file->length, 0, (size_t)length - file->length);
-  }
-  file->length = length;
-  file->modified = file->changed = __c_file_time();
   return zx(length);
 }
 
@@ -199,6 +209,7 @@ static Value seek_file(Value self, Value args) {
   if (fseek(entry->file, offset, origin)) {
     py_throw("OSError", "file seek failed");
   }
+  stream_position(entry);
   return zx(ftell(entry->file));
 }
 
@@ -269,6 +280,7 @@ static Value read_data(Value self, Value args, int line) {
   if (ferror(entry->file)) {
     py_throw("OSError", "file read failed");
   }
+  stream_position(entry);
   return entry->binary ? zxv_new_bytes(bytes) : file_text(bytes);
 }
 
@@ -309,6 +321,7 @@ static Value write_file(Value self, Value args) {
       written++;
     }
   }
+  stream_position(entry);
   return zx(written);
 }
 
@@ -355,12 +368,17 @@ static char *path_name(Value arg) {
 
 static Value file_number(Value self, Value args) {
   check_arity(args, 0, 0);
-  return zx(require_file(self)->id);
+  return zx(require_file(self)->fd);
 }
+
+#include "os_descriptors.h"
 
 static Value filesystem(Value ignored, Value args) {
   (void)ignored;
   Value op = zx_get(args, 0), arg = zx_get(args, 1), other = zx_get(args, 2);
+  if (zx_equal(op, "descriptor")) {
+    return os_fd_call(arg, other);
+  }
   if (zx_equal(op, "umask")) {
     unsigned previous = __c_creation_mask;
     __c_creation_mask = (unsigned)(int)zx_number(arg) & 0777;
@@ -380,13 +398,11 @@ static Value filesystem(Value ignored, Value args) {
     return v ? os_decode_path(v, strlen(v)) : zx_null();
   }
   if (zx_equal(op, "fstat")) {
-    for (PyFile *p = files; p; p = p->next) {
-      if (zx_equal(arg, p->id)) {
-        return file_stat(p->file->file);
-      }
+    struct __c_description *d = __c_get_fd(wait_integer(arg));
+    if (!d || !d->file) {
+      return os_failure(d ? ENOTSUP : EBADF, zx_null());
     }
-    Value types = zxv_import("./exceptions.c", "types");
-    zxv_throw(zx_call(zx_get(types, "OSError"), 9, "Bad file descriptor"));
+    return file_stat(d->file);
   }
   char *path = path_name(arg);
   int real = zx_equal(op, "realpath"),
@@ -585,6 +601,26 @@ static Value open_file(Value unused, Value args) {
     fclose(file);
     py_throw("MemoryError", "cannot allocate file object");
   }
+  /* A stream and its public descriptor hold separate references to the same
+   * inode. Duplicates retain the description and its offset after fclose. */
+  int fd = __c_free_fd(0);
+  struct __c_description *description = fd < 0 ? NULL : calloc(1, sizeof *description);
+  if (!description) {
+    free(entry);
+    fclose(file);
+    return os_failure(fd < 0 ? EMFILE : ENOMEM, input);
+  }
+  description->file = file->file;
+  description->file->handles++;
+  description->flags = (update      ? O_RDWR
+                        : op == 'r' ? O_RDONLY
+                                    : O_WRONLY) |
+                       (op == 'a' ? O_APPEND : 0);
+  description->references = 1;
+  description->offset = ftell(file);
+  __c_slots[fd].description = description;
+  __c_slots[fd].flags = FD_CLOEXEC;
+  entry->fd = fd;
   entry->next = files;
   files = entry;
   entry->id = ++serial;
