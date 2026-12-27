@@ -199,3 +199,20 @@ and iteration. `ziran/http` supplies transport and MIME support. These
 Python names, descriptions and aliases are independent of host networking.
 The CPython comparison iterates all 62 statuses, four aliases and nine
 methods, including invalid lookups. This does not cover HTTP clients or servers.
+
+# Compressed streams and writable views
+
+`library/_compression.py` adapts the incremental reader and mode checks from
+[CPython 3.13.5](https://github.com/python/cpython/blob/v3.13.5/Lib/_compression.py)
+under PSF License Version 2 (`LICENSE-CPython.txt`). The reader decodes each
+member with a fresh decoder, preserves unused bytes across member boundaries
+and rewinds the underlying source for backward seeks. Its context manager
+closes the reader and leaves the caller's source open. The comparison uses
+real zlib streams with short input blocks, empty and concatenated members,
+truncated data, a trailing decoding error and typed destinations.
+
+`buffers.c` applies one-dimensional memoryview slice writes in logical order.
+Both source and destination must have the same format and element count.
+Reading the source before writing protects overlapping slices, including
+strided views on the same exporter. The reference exercises byte, signed
+byte and native unsigned short formats and released and read-only views.

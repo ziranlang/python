@@ -185,6 +185,7 @@
     "library/unittest/mock.py",
     "library/weakref.py",
     "library/http/__init__.py",
+    "library/_compression.py",
     "library/inspect.py",
     "library/fcntl.py",
     "library/opcode.py",

@@ -151,12 +151,19 @@ static Value read_item(Value self, Value args) {
   return read_at(self, position(self, key, 0));
 }
 
+static Value write_slice(Value self, Value key, Value source);
+
 static Value write_item(Value self, Value args) {
   length(self);
   if (zx_truth(zx_get(self, "$readonly"))) {
     py_throw("TypeError", "cannot modify read-only memory");
   }
-  int at = position(self, zx_get(args, 0), 1);
+  Value key = zx_get(args, 0);
+  if (zx_truth(zx_get(self, "$view")) && !py_absent(key) &&
+      zx_truth(zx_get(key, "$slice"))) {
+    return write_slice(self, key, zx_get(args, 1));
+  }
+  int at = position(self, key, 1);
   Value data = zx_get(self, "$data"), codec = zx_get(self, "$codec"),
         value = zx_get(args, 1);
   if (py_absent(codec)) {
@@ -371,6 +378,53 @@ static Value derived(Value self, int start, double stride, int count, int readon
 static Value view_format(Value self) {
   Value codec = zx_get(self, "$codec");
   return py_absent(codec) ? zx("B") : zx_get(codec, "format");
+}
+
+/* Native casts may spell the same scalar format with or without '@'. */
+static int format_code(Value self) {
+  Value format = view_format(self);
+  return zx_char_code(format, zx_length(format) - 1);
+}
+
+static Value write_slice(Value self, Value key, Value source) {
+  int dims = zx_length(zx_get(self, "$shape"));
+  if (!dims) {
+    py_throw("TypeError", "invalid indexing of 0-dim memory");
+  }
+  if (dims != 1) {
+    py_throw("NotImplementedError",
+             "memoryview slice assignments are currently restricted to ndim = 1");
+  }
+  Value bounds =
+      zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
+  ZxRange range = py_slice_plan(bounds, rows(self));
+  int width = item_width(self), n, code = 'B';
+  if (py_is_bytes(source)) {
+    n = zx_length(source);
+  } else if (!py_absent(source) && zx_truth(zx_get(source, "$buffer"))) {
+    n = length(source);
+    if (zx_truth(zx_get(source, "$view"))) {
+      code = zx_length(zx_get(source, "$shape")) == 1 ? format_code(source) : -1;
+    }
+  } else {
+    py_throw_val("TypeError", zx_join("a bytes-like object is required, not '",
+                                      py_type_name(source), "'"));
+  }
+  if (code != format_code(self) || n != range.count * width) {
+    py_throw("ValueError",
+             "memoryview assignment: lvalue and rvalue have different structures");
+  }
+  /* Reading through another view of the same exporter can overlap any of
+   * the target rows, even when the two strides have opposite signs. */
+  Value bytes = py_is_bytes(source) ? source : snapshot(source, zx_array());
+  Value data = zx_get(self, "$data");
+  for (int i = 0; i < range.count; i++) {
+    int at = row_start(self, (int)(range.first + i * range.step), width);
+    for (int j = 0; j < width; j++) {
+      zx_set(data, at + j, zx_get(bytes, i * width + j));
+    }
+  }
+  return zx_null();
 }
 
 static int byte_format(Value codec) {
