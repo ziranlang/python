@@ -215,6 +215,31 @@ static Value os_next(Value step, Value args) {
   return zx_get(result, "value");
 }
 
+static Value os_walk(Value op, Value args) {
+  static const char *const walk[] = {"top", "topdown", "onerror", "followlinks"};
+  static const char *const fwalk[] = {"top", "topdown", "onerror", "follow_symlinks",
+                                      "dir_fd"};
+  int descriptors = zx_equal(op, "fwalk");
+  const char *const *keys = descriptors ? fwalk : walk;
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > (descriptors ? 3 : 4)) {
+    py_throw("TypeError", "too many positional arguments");
+  }
+  py_validate_keywords(kw, n, keys, descriptors ? 5 : 4);
+  Value top = descriptors ? py_arg(args, n, 0, kw, keys[0], zx("."))
+                          : py_require_arg(args, n, 0, kw, keys[0]);
+  Value state = zx_props("top", top, "descriptors", zx_bool(descriptors), "preorder",
+                         py_arg(args, n, 1, kw, keys[1], zx_bool(1)), "onerror",
+                         py_arg(args, n, 2, kw, keys[2], zx_null()), "follow",
+                         py_arg(args, n, 3, kw, keys[3], zx_bool(0)), "parent",
+                         py_arg(args, n, 4, kw, "dir_fd", zx_null()));
+  Value it = zx_call(OS_FS, "walk", state);
+  zx_set(it, "__next__", zxv_bind(os_next, zx_get(it, "next")));
+  zx_set(it, "__iter__", zxv_bind(py_iterator_self, it));
+  return it;
+}
+
 static Value os_scandir(Value unused, Value args) {
   (void)unused;
   static const char *const keys[] = {"path"};

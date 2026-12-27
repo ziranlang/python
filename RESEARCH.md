@@ -139,3 +139,10 @@ at the time of the call, including after renaming an open directory. Exact
 nanosecond arithmetic precedes conversion to the portable file table's signed
 32-bit seconds. The host supplies 16 random bytes per `randomId` call. Tests
 compare byte types, lengths, independent draws and errors, never a fixed sample.
+
+`os_walk.h` follows the iterator semantics in CPython 3.13.5 `Lib/os.py`.
+Top-down traversal reads the caller's directory list after yielding. `fwalk`
+opens children relative to the live parent description and uses `O_NOFOLLOW`
+when links are excluded. Exhaustion, explicit closure and callback exceptions
+release the stack of open directories. Iterators abandoned before exhaustion
+need explicit `close()` because there is no Python generator finalizer here.

@@ -79,6 +79,8 @@ static void zx_module_init(void) {
   zxv_export("lstat", zxv_bind(os_read_stat, zx("lstat")));
   zxv_export("fstat", zxv_bind(os_read_stat, zx("fstat")));
   zxv_export("scandir", zxv_bind(os_scandir, zx("scandir")));
+  zxv_export("walk", zxv_bind(os_walk, zx("walk")));
+  zxv_export("fwalk", zxv_bind(os_walk, zx("fwalk")));
   zxv_export("utime", zxv_bind(os_utime, zx("utime")));
   zxv_export("umask", zxv_bind(os_mask, zx("umask")));
   zxv_export("fsencode", zxv_bind(os_path_codec, zx("fsencode")));

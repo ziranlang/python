@@ -372,10 +372,14 @@ static Value file_number(Value self, Value args) {
 }
 
 #include "os_descriptors.h"
+#include "os_walk.h"
 
 static Value filesystem(Value ignored, Value args) {
   (void)ignored;
   Value op = zx_get(args, 0), arg = zx_get(args, 1), other = zx_get(args, 2);
+  if (zx_equal(op, "walk")) {
+    return os_tree_iterator(arg);
+  }
   if (zx_equal(op, "descriptor")) {
     return os_fd_call(arg, other);
   }
@@ -518,14 +522,7 @@ static Value filesystem(Value ignored, Value args) {
     if (!f->directory) {
       py_throw("NotADirectoryError", "not a directory");
     }
-    Value names = zx_array();
-    for (__c_file *p = __c_files; p; p = p->next) {
-      const char *leaf = __c_child(p->name, name);
-      if (leaf) {
-        zxv_append(names, os_decode_path(leaf, strlen(leaf)));
-      }
-    }
-    return names;
+    return os_directory_names(name);
   }
   py_throw("ValueError", "unknown filesystem operation");
 }

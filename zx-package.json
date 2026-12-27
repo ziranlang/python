@@ -128,6 +128,7 @@
       "os_files.h",
       "os_encoding.h",
       "os_directory.h",
+      "os_walk.h",
       "os_arguments.h",
       "os_descriptors.h",
       "os_linux.h",

@@ -17,11 +17,15 @@ static Value os_message(int code) {
   return zx_join("Unknown error ", py_digits(code));
 }
 
-static Value os_failure(int code, Value path) {
+static Value os_error_object(int code, Value path) {
   Value types = zxv_import("./exceptions.c", "types");
   Value error = zx_get(types, "OSError"), message = os_message(code);
-  zxv_throw(py_absent(path) ? zx_call(error, code, message)
-                            : zx_call(error, code, message, path));
+  return py_absent(path) ? zx_call(error, code, message)
+                         : zx_call(error, code, message, path);
+}
+
+static Value os_failure(int code, Value path) {
+  zxv_throw(os_error_object(code, path));
   return zx_null();
 }
 
