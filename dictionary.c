@@ -434,7 +434,13 @@ static Value getitem(Value self, Value args) {
 
 static Value setitem(Value self, Value args) {
   positional(args, zx("setitem"), 2, 2);
-  assign(self, zx_get(args, 0), zx_get(args, 1), 0);
+  Value key = zx_get(args, 0), value = zx_get(args, 1);
+  /* NaN differs from itself, so only the table can tell two of them apart. */
+  if (plain_map(self, key) && zx_equal(key, key)) {
+    zx_method(zx_get(self, "$native"), "set", key, value);
+    return zx_null();
+  }
+  assign(self, key, value, 0);
   return zx_null();
 }
 
@@ -530,7 +536,9 @@ static Value popitem(Value self, Value args) {
   size_t count = (size_t)zx_length(order);
   while (count) {
     Value entry = zx_get(order, --count);
+    /* Drop removed entries at the end, or each call would pass them all again. */
     if (!zx_truth(zx_get(entry, "live"))) {
+      zx_method(order, "pop");
       continue;
     }
     Value pair =
