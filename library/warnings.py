@@ -314,3 +314,14 @@ class deprecated:
             return wrapper
         raise TypeError("@deprecated decorator with non-None category must be applied "
                         f"to a class or callable, not {arg!r}")
+
+
+# Keep the initial list identity even while catch_warnings replaces filters.
+# Both public entry points share the warning registry and the current policy.
+import _warnings as _core
+_core.warn = warn
+_core.warn_explicit = warn_explicit
+_core._filters_mutated = _filters_mutated
+_core.filters = filters
+_core._onceregistry = onceregistry
+_core._defaultaction = defaultaction
