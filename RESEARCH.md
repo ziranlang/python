@@ -160,3 +160,17 @@ rejects an unreviewed method unless the reference body solely raises
 await the coroutine methods and verify subclass dispatch for combined writes,
 server shutdown and scheduling. These base classes do not supply concrete
 network transports, child processes or platform event loop backends.
+
+# Command interpreters
+
+`library/cmd.py` adapts the dispatch rules in CPython 3.13.5 `Lib/cmd.py`
+and the help indentation rules in `Lib/inspect.py` under the PSF license
+in `LICENSE-CPython.txt`. This Python library asset uses the existing C99
+text, stream and input operations. Command methods, inspection and hooks
+belong to the Python object model. A terminal line editor cannot supply
+that behavior and would introduce an external host dependency.
+
+The portable checks use explicit streams, command queues, subclass hooks,
+help topics and column layout. The raw input check uses `completekey=None`.
+The default input stream needs `sys.stdin` and interactive completion needs
+`readline`. Neither is supplied by this library asset.

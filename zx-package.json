@@ -170,6 +170,7 @@
     "opcode-metadata-source.json",
     "OPCODE_METADATA.md",
     "opcode-behavior-source.json",
+    "library/cmd.py",
     "library/difflib.py",
     "library/traceback.py",
     "library/unittest/__init__.py",
