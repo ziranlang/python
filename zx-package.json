@@ -187,6 +187,7 @@
     "library/opcode.py",
     "library/posix.py",
     "library/select.py",
+    "library/selectors.py",
     "library/_socket.py",
     "library/socket.py",
     "library/tempfile.py",
