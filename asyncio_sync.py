@@ -1,7 +1,8 @@
 # The parts of asyncio that are written with its futures and tasks. A program gets
 # this file only when it uses one of them. asyncio.c has the loop itself.
 from heapq import heappop, heappush
-from time import time
+from contextvars import copy_context
+from time import monotonic
 
 from _asyncio import (
     CancelledError,
@@ -31,12 +32,130 @@ def all_tasks(loop=None):
     return set(pending_tasks())
 
 
-@register_future
 class Future:
     def __init__(self, *, loop=None):
         if loop is not None and loop is not get_running_loop():
             raise RuntimeError("Future attached to a different loop")
         init_future(self)
+
+
+class Handle:
+    def __init__(self, callback, args, loop, context=None):
+        self._loop = loop
+        self._callback = callback
+        self._args = args
+        self._context = copy_context() if context is None else context
+        self._cancelled = False
+        self._ticket = None
+
+    def get_context(self):
+        return self._context
+
+    def cancelled(self):
+        return self._cancelled
+
+    def cancel(self):
+        if not self._cancelled:
+            self._cancelled = True
+            self._callback = None
+            self._args = None
+            if self._ticket is not None:
+                if not isinstance(self, TimerHandle):
+                    _callbacks._discard(self)
+                self._ticket.cancel()
+                self._ticket = None
+
+    def _run(self):
+        self._ticket = None
+        if not self._cancelled:
+            self._context.run(self._callback, *self._args)
+
+
+class TimerHandle(Handle):
+    def __init__(self, when, callback, args, loop, context=None):
+        super().__init__(callback, args, loop, context)
+        self._when = when
+
+    def when(self):
+        return self._when
+
+    def cancel(self):
+        if not self._cancelled:
+            self._loop._timer_handle_cancelled(self)
+        super().cancel()
+
+    def __hash__(self):
+        return hash(self._when)
+
+    def __eq__(self, other):
+        if not isinstance(other, TimerHandle):
+            return NotImplemented
+        return (self._when == other._when and self._callback == other._callback
+                and self._args == other._args and self._cancelled == other._cancelled)
+
+    def __lt__(self, other):
+        if not isinstance(other, TimerHandle):
+            return NotImplemented
+        return self._when < other._when
+
+    def __gt__(self, other):
+        if not isinstance(other, TimerHandle):
+            return NotImplemented
+        return self._when > other._when
+
+    def __le__(self, other):
+        if not isinstance(other, TimerHandle):
+            return NotImplemented
+        return self._when < other._when or self == other
+
+    def __ge__(self, other):
+        if not isinstance(other, TimerHandle):
+            return NotImplemented
+        return self._when > other._when or self == other
+
+
+class _Callbacks:
+    # The C loop owns the delays. Retain handles only until they fire or
+    # are cancelled, and cancel outstanding delays when run() finishes.
+    def __init__(self):
+        self._pending = {}
+
+    def _schedule(self, handle, delay):
+        def invoke():
+            self._discard(handle)
+            handle._run()
+
+        handle._ticket = call_later(delay, invoke)
+        self._pending[id(handle)] = handle
+        return handle
+
+    def call_soon(self, callback, *args, context=None):
+        return self._schedule(Handle(callback, args, get_running_loop(), context), 0)
+
+    def call_later(self, delay, callback, *args, context=None):
+        return self.call_at(monotonic() + delay, callback, *args, context=context)
+
+    def call_at(self, when, callback, *args, context=None):
+        handle = TimerHandle(when, callback, args, get_running_loop(), context)
+        return self._schedule(handle, when - monotonic())
+
+    def _discard(self, handle):
+        # Equal timers may carry different Context objects.
+        self._pending.pop(id(handle), None)
+
+    def _timer_handle_cancelled(self, handle):
+        if handle._ticket is not None:
+            self._discard(handle)
+
+    def _close(self):
+        for handle in list(self._pending.values()):
+            handle.cancel()
+        self._pending.clear()
+
+
+_callbacks = _Callbacks()
+register_future(Future, monotonic, _callbacks.call_soon, _callbacks.call_later,
+                _callbacks.call_at, _callbacks._timer_handle_cancelled, _callbacks._close)
 
 
 def _wake_next(waiters):
@@ -488,6 +607,342 @@ class StreamReader:
         if not line:
             raise StopAsyncIteration
         return line
+
+
+# Begin generated asyncio interfaces.
+# Only abstract operations raise. See generate_asyncio_interfaces.py.
+
+
+class BaseTransport:
+    def __init__(self, extra=None):
+        self._extra = {} if extra is None else extra
+
+    def get_extra_info(self, name, default=None):
+        return self._extra.get(name, default)
+
+    def is_closing(self):
+        raise NotImplementedError()
+
+    def close(self):
+        raise NotImplementedError()
+
+    def set_protocol(self, protocol):
+        raise NotImplementedError()
+
+    def get_protocol(self):
+        raise NotImplementedError()
+
+
+class ReadTransport(BaseTransport):
+    def is_reading(self):
+        raise NotImplementedError()
+
+    def pause_reading(self):
+        raise NotImplementedError()
+
+    def resume_reading(self):
+        raise NotImplementedError()
+
+
+class WriteTransport(BaseTransport):
+    def set_write_buffer_limits(self, high=None, low=None):
+        raise NotImplementedError()
+
+    def get_write_buffer_size(self):
+        raise NotImplementedError()
+
+    def get_write_buffer_limits(self):
+        raise NotImplementedError()
+
+    def write(self, data):
+        raise NotImplementedError()
+
+    def writelines(self, list_of_data):
+        self.write(b"".join(list_of_data))
+
+    def write_eof(self):
+        raise NotImplementedError()
+
+    def can_write_eof(self):
+        raise NotImplementedError()
+
+    def abort(self):
+        raise NotImplementedError()
+
+
+class Transport(ReadTransport, WriteTransport):
+    pass
+
+
+class DatagramTransport(BaseTransport):
+    def sendto(self, data, addr=None):
+        raise NotImplementedError()
+
+    def abort(self):
+        raise NotImplementedError()
+
+
+class SubprocessTransport(BaseTransport):
+    def get_pid(self):
+        raise NotImplementedError()
+
+    def get_returncode(self):
+        raise NotImplementedError()
+
+    def get_pipe_transport(self, fd):
+        raise NotImplementedError()
+
+    def send_signal(self, signal):
+        raise NotImplementedError()
+
+    def terminate(self):
+        raise NotImplementedError()
+
+    def kill(self):
+        raise NotImplementedError()
+
+
+class AbstractServer:
+    def close(self):
+        raise NotImplementedError()
+
+    def close_clients(self):
+        raise NotImplementedError()
+
+    def abort_clients(self):
+        raise NotImplementedError()
+
+    def get_loop(self):
+        raise NotImplementedError()
+
+    def is_serving(self):
+        raise NotImplementedError()
+
+    async def start_serving(self):
+        raise NotImplementedError()
+
+    async def serve_forever(self):
+        raise NotImplementedError()
+
+    async def wait_closed(self):
+        raise NotImplementedError()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.close()
+        await self.wait_closed()
+
+
+class AbstractEventLoopPolicy:
+    def get_event_loop(self):
+        raise NotImplementedError()
+
+    def set_event_loop(self, loop):
+        raise NotImplementedError()
+
+    def new_event_loop(self):
+        raise NotImplementedError()
+
+    def get_child_watcher(self):
+        raise NotImplementedError()
+
+    def set_child_watcher(self, watcher):
+        raise NotImplementedError()
+
+
+class AbstractChildWatcher:
+    def add_child_handler(self, pid, callback, *args):
+        raise NotImplementedError()
+
+    def remove_child_handler(self, pid):
+        raise NotImplementedError()
+
+    def attach_loop(self, loop):
+        raise NotImplementedError()
+
+    def close(self):
+        raise NotImplementedError()
+
+    def is_active(self):
+        raise NotImplementedError()
+
+    def __enter__(self):
+        raise NotImplementedError()
+
+    def __exit__(self, a, b, c):
+        raise NotImplementedError()
+
+
+class AbstractEventLoop:
+    def run_forever(self):
+        raise NotImplementedError()
+
+    def run_until_complete(self, future):
+        raise NotImplementedError()
+
+    def stop(self):
+        raise NotImplementedError()
+
+    def is_running(self):
+        raise NotImplementedError()
+
+    def is_closed(self):
+        raise NotImplementedError()
+
+    def close(self):
+        raise NotImplementedError()
+
+    async def shutdown_asyncgens(self):
+        raise NotImplementedError()
+
+    async def shutdown_default_executor(self):
+        raise NotImplementedError()
+
+    def _timer_handle_cancelled(self, handle):
+        raise NotImplementedError()
+
+    def call_soon(self, callback, *args, context=None):
+        return self.call_later(0, callback, *args, context=context)
+
+    def call_later(self, delay, callback, *args, context=None):
+        raise NotImplementedError()
+
+    def call_at(self, when, callback, *args, context=None):
+        raise NotImplementedError()
+
+    def time(self):
+        raise NotImplementedError()
+
+    def create_future(self):
+        raise NotImplementedError()
+
+    def create_task(self, coro, **kwargs):
+        raise NotImplementedError()
+
+    def call_soon_threadsafe(self, callback, *args, context=None):
+        raise NotImplementedError()
+
+    def run_in_executor(self, executor, func, *args):
+        raise NotImplementedError()
+
+    def set_default_executor(self, executor):
+        raise NotImplementedError()
+
+    async def getaddrinfo(self, host, port, *, family=0, type=0, proto=0, flags=0):
+        raise NotImplementedError()
+
+    async def getnameinfo(self, sockaddr, flags=0):
+        raise NotImplementedError()
+
+    async def create_connection(self, protocol_factory, host=None, port=None, *, ssl=None, family=0, proto=0, flags=0, sock=None, local_addr=None, server_hostname=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None, happy_eyeballs_delay=None, interleave=None):
+        raise NotImplementedError()
+
+    async def create_server(self, protocol_factory, host=None, port=None, *, family=0, flags=1, sock=None, backlog=100, ssl=None, reuse_address=None, reuse_port=None, keep_alive=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None, start_serving=True):
+        raise NotImplementedError()
+
+    async def sendfile(self, transport, file, offset=0, count=None, *, fallback=True):
+        raise NotImplementedError()
+
+    async def start_tls(self, transport, protocol, sslcontext, *, server_side=False, server_hostname=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        raise NotImplementedError()
+
+    async def create_unix_connection(self, protocol_factory, path=None, *, ssl=None, sock=None, server_hostname=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        raise NotImplementedError()
+
+    async def create_unix_server(self, protocol_factory, path=None, *, sock=None, backlog=100, ssl=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None, start_serving=True):
+        raise NotImplementedError()
+
+    async def connect_accepted_socket(self, protocol_factory, sock, *, ssl=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        raise NotImplementedError()
+
+    async def create_datagram_endpoint(self, protocol_factory, local_addr=None, remote_addr=None, *, family=0, proto=0, flags=0, reuse_address=None, reuse_port=None, allow_broadcast=None, sock=None):
+        raise NotImplementedError()
+
+    async def connect_read_pipe(self, protocol_factory, pipe):
+        raise NotImplementedError()
+
+    async def connect_write_pipe(self, protocol_factory, pipe):
+        raise NotImplementedError()
+
+    async def subprocess_shell(self, protocol_factory, cmd, *, stdin=-1, stdout=-1, stderr=-1, **kwargs):
+        raise NotImplementedError()
+
+    async def subprocess_exec(self, protocol_factory, *args, stdin=-1, stdout=-1, stderr=-1, **kwargs):
+        raise NotImplementedError()
+
+    def add_reader(self, fd, callback, *args):
+        raise NotImplementedError()
+
+    def remove_reader(self, fd):
+        raise NotImplementedError()
+
+    def add_writer(self, fd, callback, *args):
+        raise NotImplementedError()
+
+    def remove_writer(self, fd):
+        raise NotImplementedError()
+
+    async def sock_recv(self, sock, nbytes):
+        raise NotImplementedError()
+
+    async def sock_recv_into(self, sock, buf):
+        raise NotImplementedError()
+
+    async def sock_recvfrom(self, sock, bufsize):
+        raise NotImplementedError()
+
+    async def sock_recvfrom_into(self, sock, buf, nbytes=0):
+        raise NotImplementedError()
+
+    async def sock_sendall(self, sock, data):
+        raise NotImplementedError()
+
+    async def sock_sendto(self, sock, data, address):
+        raise NotImplementedError()
+
+    async def sock_connect(self, sock, address):
+        raise NotImplementedError()
+
+    async def sock_accept(self, sock):
+        raise NotImplementedError()
+
+    async def sock_sendfile(self, sock, file, offset=0, count=None, *, fallback=None):
+        raise NotImplementedError()
+
+    def add_signal_handler(self, sig, callback, *args):
+        raise NotImplementedError()
+
+    def remove_signal_handler(self, sig):
+        raise NotImplementedError()
+
+    def set_task_factory(self, factory):
+        raise NotImplementedError()
+
+    def get_task_factory(self):
+        raise NotImplementedError()
+
+    def get_exception_handler(self):
+        raise NotImplementedError()
+
+    def set_exception_handler(self, handler):
+        raise NotImplementedError()
+
+    def default_exception_handler(self, context):
+        raise NotImplementedError()
+
+    def call_exception_handler(self, context):
+        raise NotImplementedError()
+
+    def get_debug(self):
+        raise NotImplementedError()
+
+    def set_debug(self, enabled):
+        raise NotImplementedError()
+
+
+# End generated asyncio interfaces.
 
 
 # CPython's protocol hooks accept events and return None unless a subclass
@@ -971,7 +1426,7 @@ class Timeout:
         if self._timer is not None:
             self._timer.cancel()
         self._timer = (
-            None if when is None else call_later(when - time(), self._expire)
+            None if when is None else call_later(when - monotonic(), self._expire)
         )
 
     def _expire(self):
@@ -1007,15 +1462,18 @@ class Timeout:
         return None
 
 
-# Images have no monotonic clock. The wall clock only counts between here and the
-# start of the block, where the timer takes over.
+def timeout_at(when):
+    return Timeout(when)
+
+
 def timeout(delay):
-    return Timeout(None if delay is None else time() + delay)
+    loop = get_running_loop()
+    return Timeout(None if delay is None else loop.time() + delay)
 
 
 async def wait_for(fut, timeout):
     if timeout is None or timeout > 0:
-        async with Timeout(None if timeout is None else time() + timeout):
+        async with Timeout(None if timeout is None else monotonic() + timeout):
             return await cancellable(fut)
     if not hasattr(fut, "add_done_callback"):
         fut = create_task(fut)

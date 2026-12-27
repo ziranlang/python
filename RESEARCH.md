@@ -146,3 +146,17 @@ opens children relative to the live parent description and uses `O_NOFOLLOW`
 when links are excluded. Exhaustion, explicit closure and callback exceptions
 release the stack of open directories. Iterators abandoned before exhaustion
 need explicit `close()` because there is no Python generator finalizer here.
+
+# Asyncio callbacks and base interfaces
+
+The event loop schedules callbacks through the same delay provider as tasks.
+`Handle` captures a context at registration. `TimerHandle` uses monotonic
+absolute deadlines. Equal timers may have different contexts, so the pending
+set tracks object identity. Finishing a run cancels outstanding tickets.
+
+`generate_asyncio_interfaces.py` checks CPython 3.13.5's base classes. It
+rejects an unreviewed method unless the reference body solely raises
+`NotImplementedError`. The tests invoke the operations on real base instances,
+await the coroutine methods and verify subclass dispatch for combined writes,
+server shutdown and scheduling. These base classes do not supply concrete
+network transports, child processes or platform event loop backends.

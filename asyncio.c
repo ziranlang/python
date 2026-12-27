@@ -800,6 +800,10 @@ static void end_run(Value run, Value ignored) {
   (void)ignored;
   Value task = zx_get(run, "task");
   mark_retrieved(task);
+  Value callbacks = zx_get(zx_get(run, "loop"), "$close_callbacks");
+  if (!py_absent(callbacks)) {
+    zxv_call0(callbacks);
+  }
   zx_set(zx_get(run, "loop"), "$running", zx_bool(0));
   report_failed(zx_get(run, "loop"));
   zxv_awaitable_settle(zx_get(run, "ended"), zx_get(task, "$value"),
@@ -862,6 +866,15 @@ static Value init_future(Value loop, Value args) {
 static Value register_future(Value loop, Value args) {
   Value type = zx_get(args, 0);
   zx_set(loop, "create_future", type);
+  Value callbacks = zx_get(args, 2);
+  if (!py_absent(callbacks)) {
+    zx_set(loop, "time", zx_get(args, 1));
+    zx_set(loop, "$close_callbacks", zx_get(args, 6));
+    zx_set(loop, "call_soon", zx_get(args, 2));
+    zx_set(loop, "call_later", zx_get(args, 3));
+    zx_set(loop, "call_at", zx_get(args, 4));
+    zx_set(loop, "_timer_handle_cancelled", zx_get(args, 5));
+  }
   return type;
 }
 
