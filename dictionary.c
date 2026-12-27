@@ -423,7 +423,8 @@ static int plain_map(Value self, Value key) {
    NaN differs from itself, so only the table can tell two of them apart. */
 static int map_ahead(Value self, Value key) {
   return plain_map(self, key) && zx_equal(key, key) &&
-         !zx_equal(zx_get(self, "$changes"), zxv_table_changes(zx_get(self, "$native")));
+         !zx_equal(zx_get(self, "$changes"),
+                   zxv_table_changes(zx_get(self, "$native")));
 }
 
 static Value getitem(Value self, Value args) {
