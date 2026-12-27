@@ -187,6 +187,7 @@
     "library/opcode.py",
     "library/posix.py",
     "library/select.py",
+    "library/tempfile.py",
     "library/warnings.py"
   ]
 }
