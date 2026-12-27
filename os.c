@@ -54,6 +54,8 @@ static const OsSignature descriptor_signatures[] = {
     {"timerfd_create", 1, 1, 2, {NULL, "flags"}},
     {"timerfd_settime_ns", 1, 1, 4, {NULL, "flags", "initial", "interval"}},
     {"timerfd_gettime_ns", 1, 1, 0, {NULL}},
+    {"timerfd_gettime", 1, 1, 0, {NULL}},
+    {"timerfd_settime", 1, 1, 4, {NULL, "flags", "initial", "interval"}},
 };
 
 #include "os_arguments.h"
@@ -82,6 +84,7 @@ static void zx_module_init(void) {
              zxv_bind(wait_status, zx("waitstatus_to_exitcode")));
   zxv_export("fspath", zxv_bind(path_value, zx_null()));
   zxv_export("error", zx_get(zxv_import("./exceptions.c", "types"), "OSError"));
+  zxv_export("_python_numeric", zxv_bind(os_numeric, zx_null()));
   zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));
   zxv_export("DirEntry", os_entry_class());
   zxv_export("stat", zxv_bind(os_read_stat, zx("stat")));
@@ -163,6 +166,8 @@ static void zx_module_init(void) {
   zxv_export("timerfd_create", zxv_bind(os_descriptor, zx(48)));
   zxv_export("timerfd_settime_ns", zxv_bind(os_descriptor, zx(49)));
   zxv_export("timerfd_gettime_ns", zxv_bind(os_descriptor, zx(50)));
+  zxv_export("timerfd_gettime", zxv_bind(os_descriptor, zx(51)));
+  zxv_export("timerfd_settime", zxv_bind(os_descriptor, zx(52)));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx("/bin:/usr/bin"));

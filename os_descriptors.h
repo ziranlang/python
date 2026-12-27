@@ -265,7 +265,10 @@ static Value os_fd_call(Value op, Value args) {
     return os_checked(timerfd_create(fd, os_default_int(second, 0) | TFD_CLOEXEC), 1);
   }
   if (zx_equal(op, "timerfd_gettime_ns") || zx_equal(op, "timerfd_settime_ns")) {
-    return os_timer(fd, zx_equal(op, "timerfd_settime_ns"), second, third, fourth);
+    return os_timer(fd, zx_equal(op, "timerfd_settime_ns"), 1, second, third, fourth);
+  }
+  if (zx_equal(op, "timerfd_gettime") || zx_equal(op, "timerfd_settime")) {
+    return os_timer(fd, zx_equal(op, "timerfd_settime"), 0, second, third, fourth);
   }
   if (zx_equal(op, "lockf")) {
     return os_checked(lockf64(fd, wait_integer(second), integer_arg(third)), 0);

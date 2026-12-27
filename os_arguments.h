@@ -1,6 +1,7 @@
 /* Normalize calls using the generated CPython positional and keyword rules. */
 static Value os_descriptor(Value index, Value args) {
-  const OsSignature *sig = &descriptor_signatures[(int)zx_number(index)];
+  const OsSignature *sig =
+      &descriptor_signatures[(int)zx_number(py_numeric_payload(index))];
   Value kw;
   size_t n = py_split_args(args, &kw);
   if (n > sig->positional) {
@@ -37,5 +38,26 @@ static Value os_descriptor(Value index, Value args) {
       (zx_equal(zx(sig->name), "truncate") && !zxv_is_number(zx_get(fields, 0)))) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
   }
-  return zx_call(OS_FS, "descriptor", sig->name, fields);
+  Value result = zx_call(OS_FS, "descriptor", sig->name, fields);
+  if (zx_equal(op, "timerfd_gettime") || zx_equal(op, "timerfd_settime")) {
+    return py_tuple_from_array(zx_list(py_float(index, zx_number(zx_get(result, 0))),
+                                       py_float(index, zx_number(zx_get(result, 1)))));
+  }
+  return result;
+}
+
+/* The Python binding owns its float prototype. Typed imports keep primitive
+ * numbers and never see a factory from a different module. */
+static Value os_numeric(Value unused, Value args) {
+  (void)unused;
+  Value result = zx_object();
+  for (size_t i = 0; i < sizeof descriptor_signatures / sizeof *descriptor_signatures;
+       i++) {
+    const char *name = descriptor_signatures[i].name;
+    if (!strcmp(name, "timerfd_gettime") || !strcmp(name, "timerfd_settime")) {
+      Value context = py_numeric_context(zx_get(args, 0), zx(i));
+      zx_set(result, name, zxv_bind(os_descriptor, context));
+    }
+  }
+  return result;
 }
