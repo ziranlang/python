@@ -15,7 +15,7 @@ enum { PENDING, DONE, FAILED, CANCELLED };
 #define LONGEST_DELAY 2147483647.0
 
 static Value cancel(Value self, Value message);
-static Value new_task(Value loop, Value coroutine, Value name);
+static Value new_task(Value loop, Value coroutine, Value name, Value context);
 
 static Value error(const char *name, Value message) {
   Value registry = zx_import("./exception_registry.c", "registry");
@@ -238,13 +238,36 @@ static Value exception(Value self, Value args) {
   return state == FAILED ? zx_get(self, "$value") : zx_null();
 }
 
-static void run_callback(Value callback, Value self) {
-  zxv_call1(callback, self);
+static Value capture_context(Value loop, Value context) {
+  Value snapshot = zx_get(loop, "$copy_context");
+  return py_absent(context) && !py_absent(snapshot) ? zxv_call0(snapshot) : context;
+}
+
+static void run_callback(Value callback, Value registration) {
+  Value self = zx_get(registration, 0), context = zx_get(registration, 1);
+  Value loop = zx_get(self, "$loop");
+  /* A public completion callback runs outside the task that resolved the
+   * future, in the context saved when the callback was registered. */
+  if (py_absent(context)) {
+    zxv_async_run(loop, zx_null(), callback, zx_list(self));
+  } else {
+    zxv_async_run(loop, zx_null(), zx_get(context, "run"), zx_list(callback, self));
+  }
 }
 
 static Value add_done_callback(Value self, Value args) {
+  const char *names[] = {"context"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n != 1) {
+    py_throw("TypeError", "add_done_callback() requires one positional argument");
+  }
+  py_validate_keywords(kw, 0, names, 1);
+  Value context = capture_context(zx_get(self, "$loop"),
+                                  py_arg(args, n, 1, kw, "context", zx_null()));
   /* The fourth field distinguishes public registrations from internal wake-ups. */
-  Value call = zx_list(zxv_callback(run_callback), zx_get(args, 0), self, zx_bool(1));
+  Value call = zx_list(zxv_callback(run_callback), zx_get(args, 0),
+                       zx_list(self, context), zx_bool(1));
   if (state_of(self) == PENDING) {
     zxv_append(zx_get(self, "$callbacks"), call);
   } else {
@@ -464,7 +487,20 @@ static void start(Value self, Value ignored) {
     returned(self, zx_undefined());
     return;
   }
-  zxv_async_run(zx_get(self, "$loop"), self, zxv_callback(run_task), zx_list(self));
+  Value context = zx_get(self, "$context"), loop = zx_get(self, "$loop");
+  if (py_absent(context)) {
+    zxv_async_run(loop, self, zxv_callback(run_task), zx_list(self));
+  } else {
+    zxv_async_run(loop, self, zx_get(context, "run"),
+                  zx_list(zxv_callback(run_task), self));
+  }
+}
+
+static Value get_context(Value self, Value args) {
+  if (zx_length(args)) {
+    py_throw("TypeError", "Task.get_context() takes no arguments");
+  }
+  return zx_get(self, "$context");
 }
 
 static Value get_name(Value self, Value args) {
@@ -501,7 +537,7 @@ static void ignore(Value unused, Value value) {
   (void)value;
 }
 
-static Value new_task(Value loop, Value coroutine, Value name) {
+static Value new_task(Value loop, Value coroutine, Value name, Value context) {
   Value self = new_future(loop);
   if (is_promise(coroutine)) {
     /* The task takes its error, but only once the task runs. */
@@ -512,6 +548,13 @@ static Value new_task(Value loop, Value coroutine, Value name) {
     double number = zx_number(zx_get(loop, "$named")) + 1;
     zx_set(loop, "$named", number);
     name = zxv_concat(zx("Task-"), zxv_to_string(zx(number)));
+  }
+  /* Snapshot at creation, before the parent can mutate its bindings or
+   * another task can start. An explicitly shared context keeps its identity. */
+  context = capture_context(loop, context);
+  if (!py_absent(context)) {
+    zx_set(self, "$context", context);
+    zx_set(self, "get_context", zxv_bind(get_context, self));
   }
   zx_set(self, "$coroutine", coroutine);
   zx_set(self, "$name", name);
@@ -597,22 +640,22 @@ static Value ensure_future(Value loop, Value args) {
     py_throw("TypeError", "An asyncio.Future, a coroutine or an awaitable is required");
   }
   require_loop(loop);
-  return new_task(loop, object, zx_null());
+  return new_task(loop, object, zx_null(), zx_null());
 }
 
 static Value create_task(Value loop, Value args) {
-  static const char *const names[] = {"coro", "name"};
+  static const char *const names[] = {"coro", "name", "context"};
   Value kw;
   size_t n = py_split_args(args, &kw);
   if (n > 1) {
     py_throw("TypeError", "create_task() takes 1 positional argument");
   }
-  py_validate_keywords(kw, n, names, 2);
+  py_validate_keywords(kw, n, names, 3);
   Value coroutine = py_require_arg(args, n, 0, kw, "coro");
   require_loop(loop);
   require_coroutine(is_coroutine(coroutine), "TypeError", coroutine);
   Value name = py_arg(args, n, 1, kw, "name", zx_null());
-  return new_task(loop, coroutine, name);
+  return new_task(loop, coroutine, name, py_arg(args, n, 2, kw, "context", zx_null()));
 }
 
 /* sleep */
@@ -788,7 +831,7 @@ static Value gather(Value loop, Value args) {
     int first = (int)zxv_index(args, item, 0);
     zxv_append(futures, is_future(item)  ? item
                         : first < (int)i ? zx_get(futures, first)
-                                         : new_task(loop, item, zx_null()));
+                                         : new_task(loop, item, zx_null(), zx_null()));
   }
   return gather_futures(
       loop, futures, zx_truth(py_arg(args, n, n, kw, "return_exceptions", zx_bool(0))));
@@ -843,7 +886,8 @@ static Value run_main(Value loop, Value args) {
   }
   require_coroutine(is_coroutine(coroutine), "ValueError", coroutine);
   zx_set(loop, "$running", zx_bool(1));
-  Value task = new_task(loop, coroutine, zx_null()), ended = zxv_awaitable_new();
+  Value task = new_task(loop, coroutine, zx_null(), zx_null()),
+        ended = zxv_awaitable_new();
   zxv_append(zx_get(task, "$callbacks"),
              zx_list(zxv_callback(main_ended),
                      zx_props("loop", loop, "task", task, "ended", ended),
@@ -870,6 +914,7 @@ static Value register_future(Value loop, Value args) {
   if (!py_absent(callbacks)) {
     zx_set(loop, "time", zx_get(args, 1));
     zx_set(loop, "$close_callbacks", zx_get(args, 6));
+    zx_set(loop, "$copy_context", zx_get(args, 7));
     zx_set(loop, "call_soon", zx_get(args, 2));
     zx_set(loop, "call_later", zx_get(args, 3));
     zx_set(loop, "call_at", zx_get(args, 4));

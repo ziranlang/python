@@ -155,7 +155,8 @@ class _Callbacks:
 
 _callbacks = _Callbacks()
 register_future(Future, monotonic, _callbacks.call_soon, _callbacks.call_later,
-                _callbacks.call_at, _callbacks._timer_handle_cancelled, _callbacks._close)
+                _callbacks.call_at, _callbacks._timer_handle_cancelled, _callbacks._close,
+                copy_context)
 
 
 def _wake_next(waiters):
@@ -1523,14 +1524,14 @@ class TaskGroup:
         self._entered = True
         return self
 
-    def create_task(self, coro, *, name=None):
+    def create_task(self, coro, *, name=None, context=None):
         if not self._entered:
             raise RuntimeError(f"TaskGroup {self!r} has not been entered")
         if self._exiting and not self._tasks:
             raise RuntimeError(f"TaskGroup {self!r} is finished")
         if self._aborting:
             raise RuntimeError(f"TaskGroup {self!r} is shutting down")
-        task = create_task(coro, name=name)
+        task = create_task(coro, name=name, context=context)
         self._tasks.append(task)
         task.add_done_callback(self._task_done)
         return task
