@@ -1,0 +1,21 @@
+# Python POSIX values and path protocol
+
+`os.c` exposes the public integer and path constants of CPython 3.13.5 on
+x86-64 Linux. Run `python3 -I generate_os.py --check` in this directory on
+that reference system to check the generated metadata. The same ZX image
+uses those values on each target. A flag value does not imply that a host
+supports the associated system call.
+
+The generator reads public names and values from CPython's `os` module
+(PSF License Version 2, see `LICENSE-CPython.txt`). The implementation uses
+our argument parser, exception registry and byte representation. Python
+imports attach the existing `python-pathlib/os_path.c` namespace. The text
+path converter in `python-pathlib/path_protocol.h` requires a text result,
+whereas `fspath` also preserves bytes and must return the original object.
+
+The status functions decode an integer supplied by the caller. The host
+process module uses native wait macros when it manages real child processes.
+These pure operations need the Linux status layout on all hosts, even in a
+browser. I checked the layout against glibc `bits/waitstatus.h` (LGPL 2.1 or
+later) and the results against CPython, including signal deaths, stops and
+continuations. No libc or CPython implementation code is included.

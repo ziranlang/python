@@ -17,6 +17,10 @@
       "source": "awaiting.c",
       "kind": "library"
     },
+    "os": {
+      "source": "os.c",
+      "kind": "library"
+    },
     "asyncio": {
       "source": "asyncio.c",
       "kind": "library"
@@ -120,6 +124,7 @@
       "typed_import.c",
       "edge.c",
       "printable.c",
+      "os_posix.h",
       "py_common.h",
       "py_members.h",
       "py_args.h",
