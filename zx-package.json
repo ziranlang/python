@@ -182,6 +182,7 @@
     "library/unittest/mock.py",
     "library/weakref.py",
     "library/inspect.py",
+    "library/fcntl.py",
     "library/opcode.py",
     "library/warnings.py"
   ]

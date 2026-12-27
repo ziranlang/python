@@ -173,6 +173,8 @@ export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
 
+export declare function memfd_create(...args: any[]): any;
+
 export declare function timerfd_settime(...args: any[]): any;
 
 export declare function timerfd_gettime(...args: any[]): any;
@@ -338,6 +340,10 @@ export declare function stat(...args: any[]): any;
 export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
+
+export declare function _flock(...args: any[]): any;
+
+export declare function _fcntl(...args: any[]): any;
 
 export declare function _python_numeric(...args: any[]): any;
 

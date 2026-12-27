@@ -1,3 +1,8 @@
+/* fcntl.py supplies the positional signature and defaults. */
+static Value os_file_control(Value op, Value args) {
+  return zx_call(OS_FS, "descriptor", op, args);
+}
+
 /* Normalize calls using the generated CPython positional and keyword rules. */
 static Value os_descriptor(Value index, Value args) {
   const OsSignature *sig =
@@ -34,7 +39,7 @@ static Value os_descriptor(Value index, Value args) {
     }
     return zx_call(OS_FS, "xattr", op, fields);
   }
-  if (zx_equal(zx(sig->name), "open") || zx_equal(zx(sig->name), "access") ||
+  if (zx_equal(op, "open") || zx_equal(op, "access") || zx_equal(op, "memfd_create") ||
       (zx_equal(zx(sig->name), "truncate") && !zxv_is_number(zx_get(fields, 0)))) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
   }

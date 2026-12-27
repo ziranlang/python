@@ -4,6 +4,8 @@
 #include "os_errors.h"
 #include "os_posix.h"
 #include <sys/eventfd.h>
+#include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/sendfile.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -246,12 +248,27 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "urandom") || zx_equal(op, "getrandom")) {
     return os_random(op, first, second);
   }
+  if (zx_equal(op, "memfd_create")) {
+    int flags = os_default_int(second, MFD_CLOEXEC);
+    size_t length;
+    char *name = os_encode_path(filename(first), &length);
+    if (strlen(name) != length) {
+      free(name);
+      py_throw("ValueError", "embedded null byte");
+    }
+    int result = memfd_create(name, flags);
+    int code = errno;
+    free(name);
+    return result < 0 ? os_failure(code, zx_null()) : zx(result);
+  }
   if (zx_equal(op, "eventfd")) {
     unsigned initial = os_unsigned(first, 1, 0);
     return os_checked(eventfd(initial, os_default_int(second, EFD_CLOEXEC)), 1);
   }
   int sync = zx_equal(op, "fsync") || zx_equal(op, "fdatasync");
-  if (sync && !py_is_real(first) && !zx_equal(zxv_typeof(first), "bigint")) {
+  int control = zx_equal(op, "fcntl") || zx_equal(op, "flock");
+  if ((sync || control) && !py_is_real(first) &&
+      !zx_equal(zxv_typeof(first), "bigint")) {
     if (py_absent(first) || py_absent(zx_get(first, "fileno"))) {
       py_throw("TypeError", "argument must be an int, or have a fileno() method.");
     }
@@ -349,11 +366,24 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "ftruncate")) {
     return os_checked(ftruncate(fd, integer_arg(second)), 0);
   }
-  if (sync) {
+  if (sync || control) {
     if (fd < 0) {
       py_throw_val("ValueError",
                    zx_join("file descriptor cannot be a negative integer (",
                            py_digits(fd), ")"));
+    }
+    if (zx_equal(op, "flock")) {
+      return os_checked(flock(fd, wait_integer(second)), 0);
+    }
+    if (zx_equal(op, "fcntl")) {
+      int command = wait_integer(second);
+      int result = fcntl(fd, command, (int)integer_arg(third));
+      /* Linux sets O_LARGEFILE implicitly on disk files, but not on pipes
+       * or anonymous kernel descriptors. */
+      if (result >= 0 && command == F_GETFL && __c_get_fd(fd)->file) {
+        result |= 0100000;
+      }
+      return os_checked(result, 1);
     }
     return os_checked(zx_equal(op, "fsync") ? fsync(fd) : fdatasync(fd), 0);
   }
