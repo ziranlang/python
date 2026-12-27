@@ -185,6 +185,7 @@
     "library/inspect.py",
     "library/fcntl.py",
     "library/opcode.py",
+    "library/posix.py",
     "library/select.py",
     "library/warnings.py"
   ]
