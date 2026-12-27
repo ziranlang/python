@@ -299,6 +299,8 @@ export declare function umask(...args: any[]): any;
 
 export declare function utime(...args: any[]): any;
 
+export declare function fdopen(...args: any[]): any;
+
 export declare function fwalk(...args: any[]): any;
 
 export declare function walk(...args: any[]): any;

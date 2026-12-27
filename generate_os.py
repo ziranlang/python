@@ -20,6 +20,7 @@ FILES = {
     'os_read_stat': ('stat', 'lstat', 'fstat'),
     'os_scandir': ('scandir',),
     'os_walk': ('walk', 'fwalk'),
+    'os_fdopen': ('fdopen',),
     'os_utime': ('utime',),
     'os_mask': ('umask',),
     'os_path_codec': ('fsencode', 'fsdecode', 'getcwd', 'getcwdb'),

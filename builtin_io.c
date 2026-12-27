@@ -1,3 +1,4 @@
+#define _GNU_SOURCE 1
 #include "py_common.h"
 #include "py_case.h"
 #include "os_encoding.h"
@@ -6,6 +7,8 @@
 #include <sys/stat.h>
 
 static Value file_text(Value bytes);
+static Value os_failure(int code, Value path);
+static Value open_file(Value from_os, Value args);
 static Value unsupported_type;
 
 static Value unsupported(Value state, Value args) {
@@ -75,18 +78,21 @@ static PyFile *require_file(Value self) {
     py_throw("ValueError", "I/O operation on closed file");
   }
   struct __c_description *description = __c_get_fd(entry->fd);
-  if (!description || description->file != entry->file->file) {
+  if (!description ||
+      (!entry->file->descriptor && description->file != entry->file->file)) {
     Value types = zxv_import("./exceptions.c", "types");
     zxv_throw(zx_call(zx_get(types, "OSError"), 9, "Bad file descriptor"));
   }
-  if (ftell(entry->file) != description->offset) {
+  if (!entry->file->descriptor && ftell(entry->file) != description->offset) {
     fseek(entry->file, description->offset, SEEK_SET);
   }
   return entry;
 }
 
 static void stream_position(PyFile *entry) {
-  __c_slots[entry->fd].description->offset = ftell(entry->file);
+  if (!entry->file->descriptor) {
+    __c_slots[entry->fd].description->offset = ftell(entry->file);
+  }
 }
 
 static void check_arity(Value args, int minimum, int maximum) {
@@ -104,17 +110,21 @@ static Value exit_file(Value self, Value args) {
     *link = entry->next;
     zx_set(self, "closed", zx_bool(1));
     struct __c_description *d = __c_get_fd(entry->fd);
-    int valid = d && d->file == entry->file->file;
-    if (valid) {
+    int valid = d && (entry->file->descriptor || d->file == entry->file->file);
+    if (valid && !entry->file->descriptor) {
       close(entry->fd);
     }
-    int status = fclose(entry->file);
+    int wrapped = entry->file->descriptor;
+    int status = fclose(entry->file), code = errno;
     free(entry);
     if (!valid) {
       Value types = zxv_import("./exceptions.c", "types");
       zxv_throw(zx_call(zx_get(types, "OSError"), 9, "Bad file descriptor"));
     }
     if (status) {
+      if (wrapped) {
+        return os_failure(code, zx_null());
+      }
       py_throw("OSError", "file close failed");
     }
   }
@@ -138,8 +148,8 @@ static Value writable_file(Value self, Value args) {
 
 static Value seekable_file(Value self, Value args) {
   check_arity(args, 0, 0);
-  require_file(self);
-  return zx_bool(1);
+  PyFile *entry = require_file(self);
+  return zx_bool(!entry->file->descriptor || ftell(entry->file) >= 0);
 }
 
 static Value enter_file(Value self, Value args) {
@@ -151,14 +161,15 @@ static Value enter_file(Value self, Value args) {
 static Value flush_file(Value self, Value args) {
   check_arity(args, 0, 0);
   if (fflush(require_file(self)->file)) {
-    py_throw("OSError", "file flush failed");
+    return os_failure(errno, zx_null());
   }
   return zx_null();
 }
 
 static Value tell_file(Value self, Value args) {
   check_arity(args, 0, 0);
-  return zx(ftell(require_file(self)->file));
+  long position = ftell(require_file(self)->file);
+  return position < 0 ? os_failure(errno, zx_null()) : zx(position);
 }
 
 static long integer_arg(Value value) {
@@ -187,9 +198,13 @@ static Value truncate_file(Value self, Value args) {
     py_throw("OSError", "[Errno 22] Invalid argument");
   }
   if (fflush(entry->file)) {
-    py_throw("OSError", "file flush failed");
+    return os_failure(errno, zx_null());
   }
-  if (__c_resize_file(entry->file->file, length)) {
+  if (entry->file->descriptor) {
+    if (ftruncate(entry->fd, length)) {
+      return os_failure(errno, zx_null());
+    }
+  } else if (__c_resize_file(entry->file->file, length)) {
     py_throw("MemoryError", "cannot extend file");
   }
   return zx(length);
@@ -205,6 +220,9 @@ static Value seek_file(Value self, Value args) {
   }
   if (!entry->binary && origin && offset) {
     py_throw("OSError", "nonzero relative seek on text stream");
+  }
+  if (entry->file->descriptor && ftell(entry->file) < 0 && errno == ESPIPE) {
+    zxv_throw(zx_call(unsupported_type, "File or stream is not seekable."));
   }
   if (fseek(entry->file, offset, origin)) {
     py_throw("OSError", "file seek failed");
@@ -239,6 +257,9 @@ static Value read_data(Value self, Value args, int line) {
                                             ? "File not open for reading"
                                         : entry->binary ? "read"
                                                         : "not readable"));
+  }
+  if (entry->file->descriptor && entry->file->buffered && fflush(entry->file)) {
+    return os_failure(errno, zx_null());
   }
   /* Another handle can extend a regular file after the last read hit EOF. */
   if (feof(entry->file) && !ferror(entry->file)) {
@@ -278,7 +299,29 @@ static Value read_data(Value self, Value args, int line) {
     }
   }
   if (ferror(entry->file)) {
-    py_throw("OSError", "file read failed");
+    if (entry->file->descriptor) {
+      int code = errno;
+      clearerr(entry->file);
+      if (code != EAGAIN) {
+        return os_failure(code, zx_null());
+      }
+      /* Raw readline calls read(1) and requires bytes. Buffered readline
+       * returns the available prefix, including an empty one. */
+      if (line && zx_truth(zx_get(self, "$raw"))) {
+        py_throw("OSError",
+                 "read() should have returned a bytes object, not 'NoneType'");
+      }
+      if (!line && !count) {
+        if (entry->binary) {
+          return zx_null();
+        }
+        if (limit < 0) {
+          py_throw("TypeError", "can't concat NoneType to bytes");
+        }
+      }
+    } else {
+      py_throw("OSError", "file read failed");
+    }
   }
   stream_position(entry);
   return entry->binary ? zxv_new_bytes(bytes) : file_text(bytes);
@@ -315,6 +358,14 @@ static Value write_file(Value self, Value args) {
   for (int i = 0; i < zx_length(bytes); i++) {
     int byte = (int)byte_at(bytes, i);
     if (fputc(byte, entry->file) == EOF) {
+      if (entry->file->descriptor) {
+        int code = errno;
+        clearerr(entry->file);
+        if (code == EAGAIN && zx_truth(zx_get(self, "$raw"))) {
+          return written ? zx(written) : zx_null();
+        }
+        return os_failure(code, zx_null());
+      }
       py_throw("OSError", "file write failed");
     }
     if (entry->binary || (byte & 0xc0) != 0x80) {
@@ -377,6 +428,9 @@ static Value file_number(Value self, Value args) {
 static Value filesystem(Value ignored, Value args) {
   (void)ignored;
   Value op = zx_get(args, 0), arg = zx_get(args, 1), other = zx_get(args, 2);
+  if (zx_equal(op, "fdopen")) {
+    return open_file(zx_bool(1), arg);
+  }
   if (zx_equal(op, "walk")) {
     return os_tree_iterator(arg);
   }
@@ -527,21 +581,107 @@ static Value filesystem(Value ignored, Value args) {
   py_throw("ValueError", "unknown filesystem operation");
 }
 
-static Value open_file(Value unused, Value args) {
-  (void)unused;
+static FILE *open_path(Value path, int op, int update, const char *flags) {
+  size_t length;
+  char *name = os_encode_path(path, &length);
+  if (strlen(name) != length) {
+    free(name);
+    py_throw("ValueError", "embedded null character");
+  }
+  if (op == 'x') {
+    FILE *prior = fopen(name, "rb");
+    if (prior) {
+      fclose(prior);
+      free(name);
+      py_throw("FileExistsError", "file already exists");
+    }
+  }
+  FILE *file = fopen(name, flags);
+  free(name);
+  if (!file) {
+    py_throw("FileNotFoundError", "file or directory not found");
+  }
+  /* Python append/update starts at EOF even when reading is enabled. */
+  if (op == 'a' && update && fseek(file, 0, SEEK_END)) {
+    fclose(file);
+    py_throw("OSError", "file seek failed");
+  }
+  return file;
+}
+
+/* Python wraps the supplied descriptor without reopening or truncating its
+ * inode. Append mode seeks once but does not set O_APPEND on other users.
+ * The shared C stream hooks own cursor updates for files and pipe endpoints. */
+static FILE *wrap_descriptor(int fd, int op, int update, int closefd, int buffering) {
+  if (fd < 0) {
+    py_throw("ValueError", "negative file descriptor");
+  }
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d || (d->file && d->file->directory)) {
+    os_failure(d ? EISDIR : EBADF, d ? zx(fd) : zx_null());
+  }
+  if (update && buffering && !d->file) {
+    if (closefd) {
+      close(fd);
+    }
+    zxv_throw(zx_call(unsupported_type, "File or stream is not seekable."));
+  }
+  FILE *file = calloc(1, sizeof *file);
+  if (!file ||
+      (buffering && setvbuf(file, NULL, _IOFBF, buffering > 1 ? buffering : BUFSIZ))) {
+    free(file);
+    py_throw("MemoryError", "cannot allocate file object");
+  }
+  file->readable = update || op == 'r';
+  file->writable = update || op != 'r';
+  __c_stream_bind(file, fd);
+  if (!closefd) {
+    file->close_stream = NULL;
+  }
+  if (op == 'a' && d->file) {
+    fseek(file, 0, SEEK_END);
+  }
+  return file;
+}
+
+static Value open_file(Value from_os, Value args) {
   Value kw;
   size_t count = py_split_args(args, &kw);
-  static const char *const names[] = {"file", "mode", "buffering", "encoding"};
-  py_validate_keywords(kw, count, names, 4);
-  Value input = py_require_arg(args, count, 0, kw, "file");
-  Value path = filename(input);
+  const char *names[] = {zx_truth(from_os) ? "fd" : "file",
+                         "mode",
+                         "buffering",
+                         "encoding",
+                         "errors",
+                         "newline",
+                         "closefd"};
+  if (count > 7) {
+    py_throw("TypeError", "too many positional arguments");
+  }
+  py_validate_keywords(kw, count, names, 7);
+  Value input = py_require_arg(args, count, 0, kw, names[0]);
+  int wrapped = (py_is_real(input) && !py_is_float(input)) ||
+                zx_equal(zxv_typeof(input), "bigint");
+  if (zx_truth(from_os) && !wrapped) {
+    py_throw_val("TypeError", zx_join("invalid fd type (<class '", py_type_name(input),
+                                      "'>, expected integer)"));
+  }
+  int fd = wrapped ? wait_integer(input) : -1;
+  Value path = wrapped ? input : filename(input);
   Value mode = py_arg(args, count, 1, kw, "mode", zx("r"));
   Value encoding = py_arg(args, count, 3, kw, "encoding", zx_null());
-  if (!zxv_is_string(path) || !zxv_is_string(mode)) {
-    py_throw("TypeError", "expected a string path and mode");
+  int closefd = py_truth(py_arg(args, count, 6, kw, "closefd", zx_bool(1)));
+  int buffering = wait_integer(py_arg(args, count, 2, kw, "buffering", zx(-1)));
+  if (!zxv_is_string(mode)) {
+    py_throw("TypeError", "expected a string mode");
   }
-  if (count > 4 || !zx_equal(py_arg(args, count, 2, kw, "buffering", zx(-1)), -1)) {
-    py_throw("NotImplementedError", "only default buffering is supported");
+  if (!wrapped && !closefd) {
+    py_throw("ValueError", "Cannot use closefd=False with file name");
+  }
+  if ((!wrapped && buffering != -1) ||
+      !py_absent(py_arg(args, count, 4, kw, "errors", zx_null())) ||
+      !py_absent(py_arg(args, count, 5, kw, "newline", zx_null()))) {
+    py_throw("NotImplementedError",
+             "unsupported file buffering, errors or newline option");
   }
   int op = 0, binary = 0, text_mode = 0, update = 0;
   for (int i = 0; i < zx_length(mode); i++) {
@@ -574,31 +714,12 @@ static Value open_file(Value unused, Value args) {
       py_throw("LookupError", "only UTF-8 files are supported");
     }
   }
-  size_t length;
-  char *name = os_encode_path(path, &length);
-  if (strlen(name) != length) {
-    free(name);
-    py_throw("ValueError", "embedded null character");
-  }
-  if (op == 'x') {
-    FILE *prior = fopen(name, "rb");
-    if (prior) {
-      fclose(prior);
-      free(name);
-      py_throw("FileExistsError", "file already exists");
-    }
+  if (!binary && !buffering) {
+    py_throw("ValueError", "can't have unbuffered text I/O");
   }
   char flags[4] = {op == 'x' ? 'w' : op, 'b', update ? '+' : 0, 0};
-  FILE *file = fopen(name, flags);
-  free(name);
-  if (!file) {
-    py_throw("FileNotFoundError", "file or directory not found");
-  }
-  /* Python append/update starts at EOF even when reading is enabled. */
-  if (op == 'a' && update && fseek(file, 0, SEEK_END)) {
-    fclose(file);
-    py_throw("OSError", "file seek failed");
-  }
+  FILE *file = wrapped ? wrap_descriptor(fd, op, update, closefd, buffering)
+                       : open_path(path, op, update, flags);
   if (binary) {
     /* TextIOWrapper preserves the original mode. Buffered binary files
      * expose the raw stream's canonical mode after truncation. */
@@ -610,25 +731,28 @@ static Value open_file(Value unused, Value args) {
     fclose(file);
     py_throw("MemoryError", "cannot allocate file object");
   }
-  /* A stream and its public descriptor hold separate references to the same
-   * inode. Duplicates retain the description and its offset after fclose. */
-  int fd = __c_free_fd(0);
-  struct __c_description *description = fd < 0 ? NULL : calloc(1, sizeof *description);
-  if (!description) {
-    free(entry);
-    fclose(file);
-    return os_failure(fd < 0 ? EMFILE : ENOMEM, input);
+  if (!wrapped) {
+    /* A stream and its public descriptor hold separate references to the same
+     * inode. Duplicates retain the description and its offset after fclose. */
+    fd = __c_free_fd(0);
+    struct __c_description *description =
+        fd < 0 ? NULL : calloc(1, sizeof *description);
+    if (!description) {
+      free(entry);
+      fclose(file);
+      return os_failure(fd < 0 ? EMFILE : ENOMEM, input);
+    }
+    description->file = file->file;
+    description->file->handles++;
+    description->flags = (update      ? O_RDWR
+                          : op == 'r' ? O_RDONLY
+                                      : O_WRONLY) |
+                         (op == 'a' ? O_APPEND : 0);
+    description->references = 1;
+    description->offset = ftell(file);
+    __c_slots[fd].description = description;
+    __c_slots[fd].flags = FD_CLOEXEC;
   }
-  description->file = file->file;
-  description->file->handles++;
-  description->flags = (update      ? O_RDWR
-                        : op == 'r' ? O_RDONLY
-                                    : O_WRONLY) |
-                       (op == 'a' ? O_APPEND : 0);
-  description->references = 1;
-  description->offset = ftell(file);
-  __c_slots[fd].description = description;
-  __c_slots[fd].flags = FD_CLOEXEC;
   entry->fd = fd;
   entry->next = files;
   files = entry;
@@ -639,6 +763,10 @@ static Value open_file(Value unused, Value args) {
   entry->writable = update || op != 'r';
   Value self = zx_props("$handle", entry->id, "name", py_is_bytes(input) ? input : path,
                         "mode", mode, "closed", zx_bool(0));
+  if (!buffering) {
+    zx_set(self, "$raw", zx_bool(1));
+    zx_set(self, "closefd", zx_bool(closefd));
+  }
   zx_set(self, "fileno", zxv_bind(file_number, self));
   zx_set(self, "readable", zxv_bind(readable_file, self));
   zx_set(self, "writable", zxv_bind(writable_file, self));
