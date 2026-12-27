@@ -109,3 +109,10 @@ uses the shared `ziran/text` UTF-8 primitives for the Linux target's
 surrogateescape policy on path conversion, file opening and directory reads.
 The same validation applies when a path comes from `__fspath__`. No native
 filesystem, external library or alternative provider was added.
+
+`os_directory.h` uses the same file table for `stat`, `lstat`, `fstat` and
+`scandir`. CPython 3.13.5 on Linux supplies the reference for bytes paths,
+entry type queries, inode identity, symbolic links, separate stat caches and
+iterator closure. Enumeration snapshots names and checks each entry when
+consumed. It does not implement directory descriptors, physical block counts
+or device metadata absent from the portable file model.

@@ -3,6 +3,7 @@
 #include "os_encoding.h"
 #include "../bytes/utf8.h"
 #include <zx.h>
+#include <sys/stat.h>
 
 static Value file_text(Value bytes);
 static Value unsupported_type;
@@ -318,10 +319,15 @@ static Value file_stat(__c_file *entry) {
   if (!f) {
     return zx_null();
   }
-  return zx_props("st_mode", f->mode, "st_dev", 1, "st_ino", f->ino, "st_nlink",
-                  f->aliases + (f->name != NULL), "st_uid", 0, "st_gid", 0, "st_size",
-                  f->length, "st_atime", f->accessed, "st_mtime", f->modified,
-                  "st_ctime", f->changed);
+  struct stat info;
+  __c_stat_file(f, &info);
+  Value result = zx_props("st_mode", info.st_mode, "st_dev", 1, "st_ino", info.st_ino,
+                          "st_nlink", info.st_nlink, "st_uid", 0, "st_gid", 0,
+                          "st_size", info.st_size, "st_atime", info.st_atime,
+                          "st_mtime", info.st_mtime, "st_ctime", info.st_ctime);
+  zx_set(result, "accessed_ns", info.st_atim.tv_nsec);
+  zx_set(result, "modified_ns", info.st_mtim.tv_nsec);
+  return result;
 }
 
 static Value filename(Value path) {
@@ -379,7 +385,8 @@ static Value filesystem(Value ignored, Value args) {
         return file_stat(p->file->file);
       }
     }
-    py_throw("OSError", "bad file descriptor");
+    Value types = zxv_import("./exceptions.c", "types");
+    zxv_throw(zx_call(zx_get(types, "OSError"), 9, "Bad file descriptor"));
   }
   char *path = path_name(arg);
   int real = zx_equal(op, "realpath"),

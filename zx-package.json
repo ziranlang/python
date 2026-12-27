@@ -127,6 +127,7 @@
       "os_posix.h",
       "os_files.h",
       "os_encoding.h",
+      "os_directory.h",
       "py_common.h",
       "py_members.h",
       "py_args.h",

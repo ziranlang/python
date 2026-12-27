@@ -12,6 +12,15 @@ static Value os_filename(Value value) {
   return path_value(zx_null(), zx_list(value));
 }
 
+/* The frontend supplies the Python struct-sequence constructor. */
+static Value os_record_factory;
+
+static Value os_stat_records(Value unused, Value args) {
+  (void)unused;
+  os_record_factory = zx_get(args, 0);
+  return zx_null();
+}
+
 static Value os_mask(Value op, Value args) {
   return zx_call(OS_FS, op, wait_integer(os_argument(op, "mask", args)));
 }

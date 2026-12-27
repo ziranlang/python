@@ -213,6 +213,18 @@ export declare function fsencode(...args: any[]): any;
 
 export declare function umask(...args: any[]): any;
 
+export declare function scandir(...args: any[]): any;
+
+export declare function fstat(...args: any[]): any;
+
+export declare function lstat(...args: any[]): any;
+
+export declare function stat(...args: any[]): any;
+
+export declare const DirEntry: any;
+
+export declare function _stat_records(...args: any[]): any;
+
 export declare const error: any;
 
 export declare function fspath(...args: any[]): any;
