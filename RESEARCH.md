@@ -114,7 +114,7 @@ filesystem, external library or alternative provider was added.
 `scandir`. CPython 3.13.5 on Linux supplies the reference for bytes paths,
 entry type queries, inode identity, symbolic links, separate stat caches and
 iterator closure. Enumeration snapshots names and checks each entry when
-consumed. It does not implement directory descriptors, physical block counts
+consumed. It does not report physical block counts
 or device metadata absent from the portable file model.
 
 # File descriptors
@@ -131,3 +131,11 @@ shared offsets, short scatter reads, nonblocking pipes, counter overflow,
 relative open, resizing and descriptor errors. The virtual table has a finite
 slot limit. A blocking wait requiring another concurrent guest cannot complete
 in the single-threaded provider. `fstat` requires a file-backed description.
+
+`os_linux.h` handles Linux device encoding, host entropy and timestamps.
+The reference includes component sentinels, invalid flags, negative fractional
+seconds and signed nanosecond pairs. `stat` and `utime` resolve relative paths
+at the time of the call, including after renaming an open directory. Exact
+nanosecond arithmetic precedes conversion to the portable file table's signed
+32-bit seconds. The host supplies 16 random bytes per `randomId` call. Tests
+compare byte types, lengths, independent draws and errors, never a fixed sample.

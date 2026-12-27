@@ -225,6 +225,18 @@ export declare function pipe2(...args: any[]): any;
 
 export declare function pipe(...args: any[]): any;
 
+export declare function getrandom(...args: any[]): any;
+
+export declare function urandom(...args: any[]): any;
+
+export declare function device_encoding(...args: any[]): any;
+
+export declare function makedev(...args: any[]): any;
+
+export declare function minor(...args: any[]): any;
+
+export declare function major(...args: any[]): any;
+
 export declare function dup2(...args: any[]): any;
 
 export declare function dup(...args: any[]): any;
@@ -284,6 +296,8 @@ export declare function fsdecode(...args: any[]): any;
 export declare function fsencode(...args: any[]): any;
 
 export declare function umask(...args: any[]): any;
+
+export declare function utime(...args: any[]): any;
 
 export declare function scandir(...args: any[]): any;
 

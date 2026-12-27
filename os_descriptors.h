@@ -175,9 +175,9 @@ static Value os_vectors(Value op, int fd, Value buffers, Value offset, Value fla
   return done < 0 ? os_failure(code, zx_null()) : zx(done);
 }
 
-/* The Python counter can exceed both signed int and the exact range of a
- * double. Convert one 32-bit word at a time across the Value boundary. */
-static uint64_t os_counter_arg(Value number, int initial) {
+/* Event counters and Linux device IDs can exceed both signed int and the exact range of
+ * a double. Convert one 32-bit word at a time across the Value boundary. */
+static uint64_t os_unsigned(Value number, int initial, int device) {
   Value integer = zxv_builtin(114);
   if (!zx_equal(zxv_typeof(number), "bigint")) {
     if (!py_is_real(number) || py_is_float(number)) {
@@ -186,6 +186,12 @@ static uint64_t os_counter_arg(Value number, int initial) {
     number = zx_call(integer, zx_number(number));
   }
   if (zxv_integer_less(number, zx_call(integer, 0))) {
+    if (device) {
+      if (zxv_integer_less(number, zx_call(integer, -1))) {
+        py_throw("OverflowError", "can't convert negative int to unsigned");
+      }
+      return UINT64_MAX;
+    }
     py_throw("ValueError", "value must be positive");
   }
   Value word = zx_call(integer, 32);
@@ -202,7 +208,7 @@ static uint64_t os_counter_arg(Value number, int initial) {
   return ((uint64_t)hi << 32) | lo;
 }
 
-static Value os_counter_value(uint64_t number) {
+static Value os_unsigned_value(uint64_t number) {
   uint32_t hi = number >> 32, lo = number;
   if (hi < (1u << 21)) {
     return zx(hi * 4294967296.0 + lo);
@@ -211,6 +217,8 @@ static Value os_counter_value(uint64_t number) {
   Value high = zxv_integer_shift_left(zx_call(integer, hi), zx_call(integer, 32));
   return zxv_integer_add(high, zx_call(integer, lo));
 }
+
+#include "os_linux.h"
 
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
@@ -226,8 +234,14 @@ static Value os_fd_call(Value op, Value args) {
     }
     return py_tuple_from_array(zx_list(pair[0], pair[1]));
   }
+  if (zx_equal(op, "major") || zx_equal(op, "minor") || zx_equal(op, "makedev")) {
+    return os_device(op, first, second);
+  }
+  if (zx_equal(op, "urandom") || zx_equal(op, "getrandom")) {
+    return os_random(op, first, second);
+  }
   if (zx_equal(op, "eventfd")) {
-    unsigned initial = os_counter_arg(first, 1);
+    unsigned initial = os_unsigned(first, 1, 0);
     return os_checked(eventfd(initial, os_default_int(second, EFD_CLOEXEC)), 1);
   }
   int sync = zx_equal(op, "fsync") || zx_equal(op, "fdatasync");
@@ -249,10 +263,10 @@ static Value os_fd_call(Value op, Value args) {
     if (eventfd_read(fd, &value)) {
       return os_failure(errno, zx_null());
     }
-    return os_counter_value(value);
+    return os_unsigned_value(value);
   }
   if (zx_equal(op, "eventfd_write")) {
-    return os_checked(eventfd_write(fd, os_counter_arg(second, 0)), 0);
+    return os_checked(eventfd_write(fd, os_unsigned(second, 0, 0)), 0);
   }
   if (zx_equal(op, "close")) {
     return os_checked(close(fd), 0);
@@ -301,6 +315,9 @@ static Value os_fd_call(Value op, Value args) {
   }
   if (zx_equal(op, "set_inheritable")) {
     return os_checked(fcntl(fd, F_SETFD, zx_truth(second) ? 0 : FD_CLOEXEC), 0);
+  }
+  if (zx_equal(op, "device_encoding")) {
+    return isatty(fd) ? zx("UTF-8") : zx_null();
   }
   if (zx_equal(op, "isatty")) {
     return zx_bool(isatty(fd));

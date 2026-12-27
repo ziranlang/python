@@ -26,19 +26,61 @@ static Value os_read_stat(Value op, Value args) {
   }
   py_validate_keywords(kw, n, keys, follow ? 3 : 2);
   Value source = py_require_arg(args, n, 0, kw, "path");
-  if (!py_absent(py_arg(args, n, 1, kw, "dir_fd", zx_null()))) {
-    py_throw("NotImplementedError", "directory descriptors are not supported");
-  }
+  Value dir = py_arg(args, n, 1, kw, "dir_fd", zx_null());
   int target =
       follow && zx_truth(py_arg(args, n, 2, kw, "follow_symlinks", zx_bool(1)));
   if (fd || (follow && zxv_is_number(source))) {
+    if (!py_absent(dir)) {
+      py_throw("ValueError", "stat: can't specify dir_fd without matching path");
+    }
     if (follow && !target) {
       py_throw("ValueError", "stat: cannot use fd and follow_symlinks together");
     }
     return os_metadata(zx_call(OS_FS, "fstat", wait_integer(source)), source);
   }
   Value name = os_filename(source);
-  return os_metadata(zx_call(OS_FS, target ? "stat" : "lstat", os_decode(name)), name);
+  return os_metadata(zx_call(OS_FS, "statat", name, dir, zx_bool(target)), name);
+}
+
+static Value os_utime(Value unused, Value args) {
+  (void)unused;
+  static const char *const keys[] = {"path", "times", "ns", "dir_fd",
+                                     "follow_symlinks"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 2) {
+    py_throw("TypeError", "utime takes at most 2 positional arguments");
+  }
+  py_validate_keywords(kw, n, keys, 5);
+  Value source = py_require_arg(args, n, 0, kw, keys[0]);
+  Value times = py_arg(args, n, 1, kw, keys[1], zx_null());
+  Value ns = py_arg(args, n, 2, kw, keys[2], zx_undefined());
+  Value dir = py_arg(args, n, 3, kw, keys[3], zx_null());
+  Value follow = py_arg(args, n, 4, kw, keys[4], zx_bool(1));
+  int nanos = !zx_equal(ns, zx_undefined());
+  if (nanos && !py_absent(times)) {
+    py_throw("ValueError",
+             "utime: you may specify either 'times' or 'ns' but not both");
+  }
+  Value pair = nanos ? ns : times;
+  if ((nanos || !py_absent(times)) &&
+      (!zxv_is_array(pair) || !zx_truth(zx_get(pair, "$tuple")) ||
+       zx_length(pair) != 2)) {
+    py_throw("TypeError",
+             nanos ? "utime: 'ns' must be a tuple of two ints"
+                   : "utime: 'times' must be either a tuple of two ints or None");
+  }
+  if (zxv_is_number(source)) {
+    if (!py_absent(dir)) {
+      py_throw("ValueError", "utime: can't specify dir_fd without matching path");
+    }
+    if (!zx_truth(follow)) {
+      py_throw("ValueError", "utime: cannot use fd and follow_symlinks together");
+    }
+  } else {
+    source = os_filename(source);
+  }
+  return zx_call(OS_FS, "utime", source, zx_list(pair, zx_bool(nanos), dir, follow));
 }
 
 static Value os_entry_path(Value entry, Value args) {

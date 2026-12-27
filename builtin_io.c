@@ -397,6 +397,18 @@ static Value filesystem(Value ignored, Value args) {
     free(key);
     return v ? os_decode_path(v, strlen(v)) : zx_null();
   }
+  if (zx_equal(op, "statat")) {
+    int fd = py_absent(other) ? AT_FDCWD : wait_integer(other);
+    char joined[FILENAME_MAX], *path = path_name(arg);
+    const char *name = __c_at_path(fd, path, joined);
+    __c_file *file = name ? __c_find_path(name, zx_truth(zx_get(args, 3))) : NULL;
+    int code = errno;
+    free(path);
+    return file ? file_stat(file) : os_failure(code, arg);
+  }
+  if (zx_equal(op, "utime")) {
+    return os_update_times(arg, other);
+  }
   if (zx_equal(op, "fstat")) {
     struct __c_description *d = __c_get_fd(wait_integer(arg));
     if (!d || !d->file) {

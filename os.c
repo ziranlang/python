@@ -13,6 +13,12 @@ static const OsSignature descriptor_signatures[] = {
     {"lseek", 3, 3, 0, {NULL}},
     {"dup", 1, 1, 0, {NULL}},
     {"dup2", 2, 3, 3, {"fd", "fd2", "inheritable"}},
+    {"major", 1, 1, 0, {NULL}},
+    {"minor", 1, 1, 0, {NULL}},
+    {"makedev", 2, 2, 0, {NULL}},
+    {"device_encoding", 1, 1, 1, {"fd"}},
+    {"urandom", 1, 1, 0, {NULL}},
+    {"getrandom", 1, 2, 2, {"size", "flags"}},
     {"pipe", 0, 0, 0, {NULL}},
     {"pipe2", 1, 1, 0, {NULL}},
     {"eventfd", 1, 2, 2, {"initval", "flags"}},
@@ -73,6 +79,7 @@ static void zx_module_init(void) {
   zxv_export("lstat", zxv_bind(os_read_stat, zx("lstat")));
   zxv_export("fstat", zxv_bind(os_read_stat, zx("fstat")));
   zxv_export("scandir", zxv_bind(os_scandir, zx("scandir")));
+  zxv_export("utime", zxv_bind(os_utime, zx("utime")));
   zxv_export("umask", zxv_bind(os_mask, zx("umask")));
   zxv_export("fsencode", zxv_bind(os_path_codec, zx("fsencode")));
   zxv_export("fsdecode", zxv_bind(os_path_codec, zx("fsdecode")));
@@ -103,32 +110,38 @@ static void zx_module_init(void) {
   zxv_export("lseek", zxv_bind(os_descriptor, zx(7)));
   zxv_export("dup", zxv_bind(os_descriptor, zx(8)));
   zxv_export("dup2", zxv_bind(os_descriptor, zx(9)));
-  zxv_export("pipe", zxv_bind(os_descriptor, zx(10)));
-  zxv_export("pipe2", zxv_bind(os_descriptor, zx(11)));
-  zxv_export("eventfd", zxv_bind(os_descriptor, zx(12)));
-  zxv_export("eventfd_read", zxv_bind(os_descriptor, zx(13)));
-  zxv_export("eventfd_write", zxv_bind(os_descriptor, zx(14)));
-  zxv_export("get_blocking", zxv_bind(os_descriptor, zx(15)));
-  zxv_export("set_blocking", zxv_bind(os_descriptor, zx(16)));
-  zxv_export("get_inheritable", zxv_bind(os_descriptor, zx(17)));
-  zxv_export("set_inheritable", zxv_bind(os_descriptor, zx(18)));
-  zxv_export("access", zxv_bind(os_descriptor, zx(19)));
-  zxv_export("fchmod", zxv_bind(os_descriptor, zx(20)));
-  zxv_export("fchdir", zxv_bind(os_descriptor, zx(21)));
-  zxv_export("posix_fadvise", zxv_bind(os_descriptor, zx(22)));
-  zxv_export("posix_fallocate", zxv_bind(os_descriptor, zx(23)));
-  zxv_export("truncate", zxv_bind(os_descriptor, zx(24)));
-  zxv_export("ftruncate", zxv_bind(os_descriptor, zx(25)));
-  zxv_export("fsync", zxv_bind(os_descriptor, zx(26)));
-  zxv_export("fdatasync", zxv_bind(os_descriptor, zx(27)));
-  zxv_export("isatty", zxv_bind(os_descriptor, zx(28)));
-  zxv_export("strerror", zxv_bind(os_descriptor, zx(29)));
-  zxv_export("copy_file_range", zxv_bind(os_descriptor, zx(30)));
-  zxv_export("sendfile", zxv_bind(os_descriptor, zx(31)));
-  zxv_export("readv", zxv_bind(os_descriptor, zx(32)));
-  zxv_export("writev", zxv_bind(os_descriptor, zx(33)));
-  zxv_export("preadv", zxv_bind(os_descriptor, zx(34)));
-  zxv_export("pwritev", zxv_bind(os_descriptor, zx(35)));
+  zxv_export("major", zxv_bind(os_descriptor, zx(10)));
+  zxv_export("minor", zxv_bind(os_descriptor, zx(11)));
+  zxv_export("makedev", zxv_bind(os_descriptor, zx(12)));
+  zxv_export("device_encoding", zxv_bind(os_descriptor, zx(13)));
+  zxv_export("urandom", zxv_bind(os_descriptor, zx(14)));
+  zxv_export("getrandom", zxv_bind(os_descriptor, zx(15)));
+  zxv_export("pipe", zxv_bind(os_descriptor, zx(16)));
+  zxv_export("pipe2", zxv_bind(os_descriptor, zx(17)));
+  zxv_export("eventfd", zxv_bind(os_descriptor, zx(18)));
+  zxv_export("eventfd_read", zxv_bind(os_descriptor, zx(19)));
+  zxv_export("eventfd_write", zxv_bind(os_descriptor, zx(20)));
+  zxv_export("get_blocking", zxv_bind(os_descriptor, zx(21)));
+  zxv_export("set_blocking", zxv_bind(os_descriptor, zx(22)));
+  zxv_export("get_inheritable", zxv_bind(os_descriptor, zx(23)));
+  zxv_export("set_inheritable", zxv_bind(os_descriptor, zx(24)));
+  zxv_export("access", zxv_bind(os_descriptor, zx(25)));
+  zxv_export("fchmod", zxv_bind(os_descriptor, zx(26)));
+  zxv_export("fchdir", zxv_bind(os_descriptor, zx(27)));
+  zxv_export("posix_fadvise", zxv_bind(os_descriptor, zx(28)));
+  zxv_export("posix_fallocate", zxv_bind(os_descriptor, zx(29)));
+  zxv_export("truncate", zxv_bind(os_descriptor, zx(30)));
+  zxv_export("ftruncate", zxv_bind(os_descriptor, zx(31)));
+  zxv_export("fsync", zxv_bind(os_descriptor, zx(32)));
+  zxv_export("fdatasync", zxv_bind(os_descriptor, zx(33)));
+  zxv_export("isatty", zxv_bind(os_descriptor, zx(34)));
+  zxv_export("strerror", zxv_bind(os_descriptor, zx(35)));
+  zxv_export("copy_file_range", zxv_bind(os_descriptor, zx(36)));
+  zxv_export("sendfile", zxv_bind(os_descriptor, zx(37)));
+  zxv_export("readv", zxv_bind(os_descriptor, zx(38)));
+  zxv_export("writev", zxv_bind(os_descriptor, zx(39)));
+  zxv_export("preadv", zxv_bind(os_descriptor, zx(40)));
+  zxv_export("pwritev", zxv_bind(os_descriptor, zx(41)));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx("/bin:/usr/bin"));

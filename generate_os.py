@@ -19,6 +19,7 @@ PATH = ('altsep', 'curdir', 'defpath', 'devnull', 'extsep', 'linesep', 'name',
 FILES = {
     'os_read_stat': ('stat', 'lstat', 'fstat'),
     'os_scandir': ('scandir',),
+    'os_utime': ('utime',),
     'os_mask': ('umask',),
     'os_path_codec': ('fsencode', 'fsdecode', 'getcwd', 'getcwdb'),
     'os_single_path': ('mkdir', 'makedirs', 'rmdir', 'removedirs', 'chmod', 'remove', 'unlink',
@@ -29,6 +30,7 @@ FILES = {
 
 DESCRIPTORS = (
     'open', 'close', 'closerange', 'read', 'write', 'pread', 'pwrite', 'lseek', 'dup', 'dup2',
+    'major', 'minor', 'makedev', 'device_encoding', 'urandom', 'getrandom',
     'pipe', 'pipe2', 'eventfd', 'eventfd_read', 'eventfd_write', 'get_blocking', 'set_blocking',
     'get_inheritable', 'set_inheritable', 'access', 'fchmod', 'fchdir', 'posix_fadvise',
     'posix_fallocate', 'truncate', 'ftruncate', 'fsync', 'fdatasync', 'isatty', 'strerror',
