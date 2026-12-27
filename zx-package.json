@@ -184,6 +184,7 @@
     "library/unittest/util.py",
     "library/unittest/mock.py",
     "library/weakref.py",
+    "library/http/__init__.py",
     "library/inspect.py",
     "library/fcntl.py",
     "library/opcode.py",

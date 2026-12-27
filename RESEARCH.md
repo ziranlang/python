@@ -188,3 +188,14 @@ This keeps wide integers and boxed floats with the importing program and
 avoids a circular dependency between the packages. The checks include
 mutations through aliases, order conversions and read-only views after the
 parent is released. No CPython object layout or host pointer is used.
+
+# HTTP status codes and methods
+
+`library/http/__init__.py` adapts the status and method definitions from
+[CPython 3.13.5](https://github.com/python/cpython/blob/v3.13.5/Lib/http/__init__.py)
+under PSF License Version 2 (`LICENSE-CPython.txt`). It uses the existing
+Python `IntEnum` and `StrEnum` implementations for lookup, alias identity
+and iteration. `ziran/http` supplies transport and MIME support. These
+Python names, descriptions and aliases are independent of host networking.
+The CPython comparison iterates all 62 statuses, four aliases and nine
+methods, including invalid lookups. This does not cover HTTP clients or servers.
