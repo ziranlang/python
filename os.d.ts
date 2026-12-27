@@ -172,6 +172,47 @@ export declare const devnull: string;
 export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
+
+export declare function link(...args: any[]): any;
+
+export declare function symlink(...args: any[]): any;
+
+export declare function replace(...args: any[]): any;
+
+export declare function renames(...args: any[]): any;
+
+export declare function rename(...args: any[]): any;
+
+export declare function chdir(...args: any[]): any;
+
+export declare function listdir(...args: any[]): any;
+
+export declare function readlink(...args: any[]): any;
+
+export declare function unlink(...args: any[]): any;
+
+export declare function remove(...args: any[]): any;
+
+export declare function chmod(...args: any[]): any;
+
+export declare function removedirs(...args: any[]): any;
+
+export declare function rmdir(...args: any[]): any;
+
+export declare function makedirs(...args: any[]): any;
+
+export declare function mkdir(...args: any[]): any;
+
+export declare function getcwdb(...args: any[]): any;
+
+export declare function getcwd(...args: any[]): any;
+
+export declare function fsdecode(...args: any[]): any;
+
+export declare function fsencode(...args: any[]): any;
+
+export declare function umask(...args: any[]): any;
+
 export declare const error: any;
 
 export declare function fspath(...args: any[]): any;

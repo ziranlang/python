@@ -99,3 +99,13 @@ SHAKE output lengths, buffer handling and copy semantics. CPython 3.13.5's
 `Lib/hashlib.py` and direct constructor probes distinguish the canonical
 names from case-insensitive provider aliases. The advertised sets include
 only implemented algorithms. No provider or hash core is duplicated.
+
+# File names and directory operations
+
+`os_files.h` adapts CPython 3.13.5 `Lib/os.py` directory behavior to the
+portable C99 file namespace in `builtin_io.c`. The existing file table owns
+links, permissions, working directory and creation mask. `os_encoding.h`
+uses the shared `ziran/text` UTF-8 primitives for the Linux target's
+surrogateescape policy on path conversion, file opening and directory reads.
+The same validation applies when a path comes from `__fspath__`. No native
+filesystem, external library or alternative provider was added.

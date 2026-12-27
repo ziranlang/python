@@ -1,5 +1,6 @@
 #include "py_common.h"
 #include "py_case.h"
+#include "os_encoding.h"
 #include "../bytes/utf8.h"
 #include <zx.h>
 
@@ -324,6 +325,9 @@ static Value file_stat(__c_file *entry) {
 }
 
 static Value filename(Value path) {
+  if (py_is_bytes(path)) {
+    return os_decode(path);
+  }
   if (!zxv_is_string(path)) {
     path = zx_get(path, "_raw");
   }
@@ -335,7 +339,7 @@ static Value filename(Value path) {
 
 static char *path_name(Value arg) {
   size_t length;
-  char *s = py_cstr(filename(arg), &length);
+  char *s = os_encode_path(filename(arg), &length);
   if (strlen(s) != length) {
     free(s);
     py_throw("ValueError", "embedded null character");
@@ -351,8 +355,13 @@ static Value file_number(Value self, Value args) {
 static Value filesystem(Value ignored, Value args) {
   (void)ignored;
   Value op = zx_get(args, 0), arg = zx_get(args, 1), other = zx_get(args, 2);
+  if (zx_equal(op, "umask")) {
+    unsigned previous = __c_creation_mask;
+    __c_creation_mask = (unsigned)(int)zx_number(arg) & 0777;
+    return zx(previous);
+  }
   if (zx_equal(op, "cwd")) {
-    return py_str_n(__c_cwd, strlen(__c_cwd));
+    return os_decode_path(__c_cwd, strlen(__c_cwd));
   }
   if (zx_equal(op, "env") || zx_equal(op, "home")) {
     int home = zx_equal(op, "home");
@@ -362,7 +371,7 @@ static Value filesystem(Value ignored, Value args) {
       v = "/";
     }
     free(key);
-    return v ? py_str_n(v, strlen(v)) : zx_null();
+    return v ? os_decode_path(v, strlen(v)) : zx_null();
   }
   if (zx_equal(op, "fstat")) {
     for (PyFile *p = files; p; p = p->next) {
@@ -396,7 +405,7 @@ static Value filesystem(Value ignored, Value args) {
     if (!allow && !f) {
       py_throw("FileNotFoundError", "file does not exist");
     }
-    return py_str_n(name, strlen(name));
+    return os_decode_path(name, strlen(name));
   }
   if (zx_equal(op, "symlink") || zx_equal(op, "hardlink") || zx_equal(op, "rename")) {
     int move = zx_equal(op, "rename");
@@ -425,7 +434,8 @@ static Value filesystem(Value ignored, Value args) {
       if (!f) {
         py_throw("OSError", "cannot create file");
       }
-      f->mode = (dir ? 0040000 : 0100000) | ((unsigned)zx_number(other) & 0755);
+      f->mode = (dir ? 0040000 : 0100000) |
+                ((unsigned)zx_number(other) & 0777 & ~__c_creation_mask);
     } else if (!dir) {
       f->accessed = f->modified = f->changed = __c_file_time();
     }
@@ -434,11 +444,20 @@ static Value filesystem(Value ignored, Value args) {
   if (!f) {
     py_throw("FileNotFoundError", "file does not exist");
   }
+  if (zx_equal(op, "chdir")) {
+    if (!f->directory) {
+      py_throw("NotADirectoryError", "not a directory");
+    }
+    if (__c_chdir(name)) {
+      py_throw("OSError", "cannot change directory");
+    }
+    return zx_null();
+  }
   if (zx_equal(op, "readlink")) {
     if (!entry->symlink) {
       py_throw("OSError", "not a symbolic link");
     }
-    return py_str_n(entry->symlink, strlen(entry->symlink));
+    return os_decode_path(entry->symlink, strlen(entry->symlink));
   }
   if (zx_equal(op, "chmod") || zx_equal(op, "lchmod")) {
     if (entry->symlink) {
@@ -468,7 +487,7 @@ static Value filesystem(Value ignored, Value args) {
     for (__c_file *p = __c_files; p; p = p->next) {
       const char *leaf = __c_child(p->name, name);
       if (leaf) {
-        zxv_append(names, py_str_n(leaf, strlen(leaf)));
+        zxv_append(names, os_decode_path(leaf, strlen(leaf)));
       }
     }
     return names;
@@ -482,7 +501,8 @@ static Value open_file(Value unused, Value args) {
   size_t count = py_split_args(args, &kw);
   static const char *const names[] = {"file", "mode", "buffering", "encoding"};
   py_validate_keywords(kw, count, names, 4);
-  Value path = filename(py_require_arg(args, count, 0, kw, "file"));
+  Value input = py_require_arg(args, count, 0, kw, "file");
+  Value path = filename(input);
   Value mode = py_arg(args, count, 1, kw, "mode", zx("r"));
   Value encoding = py_arg(args, count, 3, kw, "encoding", zx_null());
   if (!zxv_is_string(path) || !zxv_is_string(mode)) {
@@ -523,7 +543,7 @@ static Value open_file(Value unused, Value args) {
     }
   }
   size_t length;
-  char *name = py_cstr(path, &length);
+  char *name = os_encode_path(path, &length);
   if (strlen(name) != length) {
     free(name);
     py_throw("ValueError", "embedded null character");
@@ -565,8 +585,8 @@ static Value open_file(Value unused, Value args) {
   entry->binary = binary;
   entry->readable = update || op == 'r';
   entry->writable = update || op != 'r';
-  Value self =
-      zx_props("$handle", entry->id, "name", path, "mode", mode, "closed", zx_bool(0));
+  Value self = zx_props("$handle", entry->id, "name", py_is_bytes(input) ? input : path,
+                        "mode", mode, "closed", zx_bool(0));
   zx_set(self, "fileno", zxv_bind(file_number, self));
   zx_set(self, "readable", zxv_bind(readable_file, self));
   zx_set(self, "writable", zxv_bind(writable_file, self));
