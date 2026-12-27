@@ -51,6 +51,9 @@ static const OsSignature descriptor_signatures[] = {
     {"listxattr", 0, 1, 2, {"path", "follow_symlinks"}},
     {"removexattr", 2, 2, 3, {"path", "attribute", "follow_symlinks"}},
     {"lockf", 3, 3, 0, {NULL}},
+    {"timerfd_create", 1, 1, 2, {NULL, "flags"}},
+    {"timerfd_settime_ns", 1, 1, 4, {NULL, "flags", "initial", "interval"}},
+    {"timerfd_gettime_ns", 1, 1, 0, {NULL}},
 };
 
 #include "os_arguments.h"
@@ -157,6 +160,9 @@ static void zx_module_init(void) {
   zxv_export("listxattr", zxv_bind(os_descriptor, zx(45)));
   zxv_export("removexattr", zxv_bind(os_descriptor, zx(46)));
   zxv_export("lockf", zxv_bind(os_descriptor, zx(47)));
+  zxv_export("timerfd_create", zxv_bind(os_descriptor, zx(48)));
+  zxv_export("timerfd_settime_ns", zxv_bind(os_descriptor, zx(49)));
+  zxv_export("timerfd_gettime_ns", zxv_bind(os_descriptor, zx(50)));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx("/bin:/usr/bin"));

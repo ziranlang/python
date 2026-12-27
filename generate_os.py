@@ -38,6 +38,7 @@ DESCRIPTORS = (
     'posix_fallocate', 'truncate', 'ftruncate', 'fsync', 'fdatasync', 'isatty', 'strerror',
     'copy_file_range', 'sendfile', 'readv', 'writev', 'preadv', 'pwritev', 'splice',
     'getxattr', 'setxattr', 'listxattr', 'removexattr', 'lockf',
+    'timerfd_create', 'timerfd_settime_ns', 'timerfd_gettime_ns',
 )
 
 
@@ -52,16 +53,18 @@ def errors():
 
 
 def descriptor_signatures():
-    # These builtins have no mixed positional-only and named parameters.
+    # Named parameters form a suffix after any positional-only arguments.
     lines = ['static const OsSignature descriptor_signatures[] = {']
     for name in DESCRIPTORS:
         params = list(inspect.signature(getattr(os, name)).parameters.values())
         required = sum(p.default is inspect.Parameter.empty for p in params)
         positional = sum(p.kind != p.KEYWORD_ONLY for p in params)
         named = [json.dumps(p.name) for p in params if p.kind != p.POSITIONAL_ONLY]
-        assert (not named or len(named) == len(params)) and len(params) <= 6
+        assert len(params) <= 6
+        if named:
+            named = ['NULL'] * (len(params) - len(named)) + named
         fields = ', '.join(named) or 'NULL'
-        lines.append(f'    {{"{name}", {required}, {positional}, {len(named)}, {{{fields}}}}},')
+        lines.append(f'    {{"{name}", {required}, {positional}, {len(params) if named else 0}, {{{fields}}}}},')
     return lines + ['};', '']
 
 

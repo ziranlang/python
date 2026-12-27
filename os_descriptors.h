@@ -224,6 +224,7 @@ static Value os_unsigned_value(uint64_t number) {
 
 #include "os_linux.h"
 #include "os_xattr.h"
+#include "os_timer.h"
 
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
@@ -260,6 +261,12 @@ static Value os_fd_call(Value op, Value args) {
     }
   }
   int fd = wait_integer(first);
+  if (zx_equal(op, "timerfd_create")) {
+    return os_checked(timerfd_create(fd, os_default_int(second, 0) | TFD_CLOEXEC), 1);
+  }
+  if (zx_equal(op, "timerfd_gettime_ns") || zx_equal(op, "timerfd_settime_ns")) {
+    return os_timer(fd, zx_equal(op, "timerfd_settime_ns"), second, third, fourth);
+  }
   if (zx_equal(op, "lockf")) {
     return os_checked(lockf64(fd, wait_integer(second), integer_arg(third)), 0);
   }

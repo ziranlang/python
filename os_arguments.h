@@ -6,7 +6,12 @@ static Value os_descriptor(Value index, Value args) {
   if (n > sig->positional) {
     py_throw("TypeError", "too many positional arguments");
   }
-  py_validate_keywords(kw, n, sig->keys, sig->named);
+  int only = 0;
+  while (only < sig->named && !sig->keys[only]) {
+    only++;
+  }
+  py_validate_keywords(kw, n > only ? n - only : 0, sig->keys + only,
+                       sig->named - only);
   Value fields = zx_array();
   int count = sig->named ? sig->named : sig->positional;
   for (int i = 0; i < count; i++) {

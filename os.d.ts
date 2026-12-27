@@ -173,6 +173,12 @@ export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
 
+export declare function timerfd_gettime_ns(...args: any[]): any;
+
+export declare function timerfd_settime_ns(...args: any[]): any;
+
+export declare function timerfd_create(...args: any[]): any;
+
 export declare function lockf(...args: any[]): any;
 
 export declare function removexattr(...args: any[]): any;
