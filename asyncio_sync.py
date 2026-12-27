@@ -12,10 +12,31 @@ from _asyncio import (
     create_future,
     create_task,
     current_task,
+    ensure_future,
     gather,
+    get_running_loop,
+    init_future,
+    iscoroutine,
+    isfuture,
+    pending_tasks,
+    register_future,
     run,
     sleep,
 )
+
+
+def all_tasks(loop=None):
+    if loop is not None and loop is not get_running_loop():
+        return set()
+    return set(pending_tasks())
+
+
+@register_future
+class Future:
+    def __init__(self, *, loop=None):
+        if loop is not None and loop is not get_running_loop():
+            raise RuntimeError("Future attached to a different loop")
+        init_future(self)
 
 
 def _wake_next(waiters):
@@ -95,6 +116,708 @@ class Event:
             finally:
                 self._waiters.remove(waiter)
         return True
+
+
+class Semaphore:
+    def __init__(self, value=1):
+        if value < 0:
+            raise ValueError("Semaphore initial value must be >= 0")
+        self._value = value
+        self._waiters = []
+
+    def locked(self):
+        return self._value == 0 or any(not w.cancelled() for w in self._waiters)
+
+    async def acquire(self):
+        if not self.locked():
+            self._value -= 1
+            return True
+        waiter = create_future()
+        self._waiters.append(waiter)
+        try:
+            await waiter
+        except CancelledError:
+            # A permit already reserved for this task belongs to the next waiter.
+            if waiter.done() and not waiter.cancelled():
+                self._value += 1
+            raise
+        finally:
+            self._waiters.remove(waiter)
+            self._distribute()
+        return True
+
+    def _distribute(self):
+        for waiter in self._waiters:
+            if not self._value:
+                break
+            if not waiter.done():
+                self._value -= 1
+                waiter.set_result(True)
+
+    def release(self):
+        self._value += 1
+        self._distribute()
+
+    async def __aenter__(self):
+        await self.acquire()
+
+    async def __aexit__(self, kind, error, trace):
+        self.release()
+
+
+class BoundedSemaphore(Semaphore):
+    def __init__(self, value=1):
+        super().__init__(value)
+        self._bound = value
+
+    def release(self):
+        if self._value >= self._bound:
+            raise ValueError("BoundedSemaphore released too many times")
+        super().release()
+
+
+class Condition:
+    def __init__(self, lock=None):
+        if lock is None:
+            lock = Lock()
+        self._lock = lock
+        self.locked = lock.locked
+        self.acquire = lock.acquire
+        self.release = lock.release
+        self._waiters = []
+
+    async def __aenter__(self):
+        await self.acquire()
+
+    async def __aexit__(self, kind, error, trace):
+        self.release()
+
+    async def wait(self):
+        if not self.locked():
+            raise RuntimeError("cannot wait on un-acquired lock")
+        waiter = create_future()
+        self.release()
+        self._waiters.append(waiter)
+        try:
+            try:
+                await waiter
+            finally:
+                self._waiters.remove(waiter)
+                # Propagate cancellation only once the caller owns the lock again.
+                interrupted = None
+                while True:
+                    try:
+                        await self.acquire()
+                        break
+                    except CancelledError as error:
+                        interrupted = error
+                if interrupted is not None:
+                    raise interrupted
+        except BaseException:
+            self.notify(1)
+            raise
+        return True
+
+    async def wait_for(self, predicate):
+        result = predicate()
+        while not result:
+            await self.wait()
+            result = predicate()
+        return result
+
+    def notify(self, n=1):
+        if not self.locked():
+            raise RuntimeError("cannot notify on un-acquired lock")
+        for waiter in self._waiters:
+            if n <= 0:
+                break
+            if not waiter.done():
+                waiter.set_result(False)
+                n -= 1
+
+    def notify_all(self):
+        self.notify(len(self._waiters))
+
+
+class BrokenBarrierError(RuntimeError):
+    pass
+
+
+class Barrier:
+    def __init__(self, parties):
+        if parties < 1:
+            raise ValueError("parties must be >= 1")
+        self._parties = parties
+        self._count = 0
+        self._state = "filling"
+        self._condition = Condition()
+
+    @property
+    def parties(self):
+        return self._parties
+
+    @property
+    def n_waiting(self):
+        return self._count if self._state == "filling" else 0
+
+    @property
+    def broken(self):
+        return self._state == "broken"
+
+    async def __aenter__(self):
+        return await self.wait()
+
+    async def __aexit__(self, kind, error, trace):
+        pass
+
+    async def wait(self):
+        async with self._condition:
+            # Keep successive groups separate until the last participant exits.
+            while self._state in ("draining", "resetting"):
+                await self._condition.wait()
+            if self.broken:
+                raise BrokenBarrierError("Barrier aborted")
+            position = self._count
+            self._count += 1
+            try:
+                if self._count == self._parties:
+                    self._state = "draining"
+                    self._condition.notify_all()
+                else:
+                    while self._state == "filling":
+                        await self._condition.wait()
+                    if self._state in ("broken", "resetting"):
+                        raise BrokenBarrierError("Abort or reset of barrier")
+                return position
+            finally:
+                self._count -= 1
+                if self._count == 0:
+                    if not self.broken:
+                        self._state = "filling"
+                    self._condition.notify_all()
+
+    async def reset(self):
+        async with self._condition:
+            self._state = "resetting" if self._count else "filling"
+            self._condition.notify_all()
+
+    async def abort(self):
+        async with self._condition:
+            self._state = "broken"
+            self._condition.notify_all()
+
+
+class IncompleteReadError(EOFError):
+    def __init__(self, partial, expected):
+        self.partial = partial
+        self.expected = expected
+        size = "undefined" if expected is None else repr(expected)
+        super().__init__(f"{len(partial)} bytes read on a total of {size} expected bytes")
+
+    def __reduce__(self):
+        return type(self), (self.partial, self.expected)
+
+
+class LimitOverrunError(Exception):
+    def __init__(self, message, consumed):
+        self.consumed = consumed
+        super().__init__(message)
+
+    def __reduce__(self):
+        return type(self), (self.args[0], self.consumed)
+
+
+class SendfileNotAvailableError(RuntimeError):
+    pass
+
+
+class StreamReader:
+    def __init__(self, limit=65536, loop=None):
+        if limit <= 0:
+            raise ValueError("Limit cannot be <= 0")
+        self._limit = limit
+        self._loop = loop
+        self._buffer = bytearray()
+        self._eof = False
+        self._exception = None
+        self._transport = None
+        self._paused = False
+        self._waiter = None
+
+    def exception(self):
+        return self._exception
+
+    def set_exception(self, exc):
+        self._exception = exc
+        self._wake(exc)
+
+    def set_transport(self, transport):
+        assert self._transport is None, "Transport already set"
+        self._transport = transport
+
+    def _wake(self, error=None):
+        waiter = self._waiter
+        self._waiter = None
+        if waiter is not None and not waiter.cancelled():
+            if error is None:
+                waiter.set_result(None)
+            else:
+                waiter.set_exception(error)
+
+    def feed_eof(self):
+        self._eof = True
+        self._wake()
+
+    def at_eof(self):
+        return self._eof and not self._buffer
+
+    def feed_data(self, data):
+        assert not self._eof, "feed_data after feed_eof"
+        if not data:
+            return
+        self._buffer.extend(data)
+        self._wake()
+        if self._transport is not None and not self._paused and len(self._buffer) > self._limit * 2:
+            try:
+                self._transport.pause_reading()
+            except NotImplementedError:
+                self._transport = None
+            else:
+                self._paused = True
+
+    def _resume(self):
+        if self._paused:
+            self._paused = False
+            self._transport.resume_reading()
+
+    async def _more(self, method):
+        if self._waiter is not None:
+            raise RuntimeError(f"{method}() called while another coroutine is already waiting for incoming data")
+        # A fixed-size read may need more bytes than the pause threshold.
+        self._resume()
+        self._waiter = create_future() if self._loop is None else self._loop.create_future()
+        try:
+            await self._waiter
+        finally:
+            self._waiter = None
+
+    def _take(self, count):
+        chunk = bytes(self._buffer[:count])
+        del self._buffer[:count]
+        if len(self._buffer) <= self._limit:
+            self._resume()
+        return chunk
+
+    async def read(self, n=-1):
+        if self._exception is not None:
+            raise self._exception
+        if n == 0:
+            return b''
+        if n < 0:
+            chunks = []
+            while not self.at_eof():
+                chunks.append(await self.read(self._limit))
+            return b''.join(chunks)
+        if not self._buffer and not self._eof:
+            await self._more('read')
+        return self._take(n)
+
+    async def readexactly(self, n):
+        if n < 0:
+            raise ValueError("readexactly size can not be less than zero")
+        if self._exception is not None:
+            raise self._exception
+        if n == 0:
+            return b''
+        while len(self._buffer) < n:
+            if self._eof:
+                partial = bytes(self._buffer)
+                self._buffer.clear()
+                raise IncompleteReadError(partial, n)
+            await self._more('readexactly')
+        return self._take(n)
+
+    async def readuntil(self, separator=b'\n'):
+        markers = sorted(separator, key=len) if isinstance(separator, tuple) else [separator]
+        if not markers:
+            raise ValueError("Separator should contain at least one element")
+        if not markers[0]:
+            raise ValueError("Separator should be at least one-byte string")
+        if self._exception is not None:
+            raise self._exception
+        offset = 0
+        while True:
+            # Prefer the earliest end. Shorter markers win ties at that end.
+            end = None
+            for marker in markers:
+                start = self._buffer.find(marker, offset)
+                if start >= 0 and (end is None or start + len(marker) < end):
+                    matched = start
+                    end = start + len(marker)
+            if end is not None:
+                if matched > self._limit:
+                    raise LimitOverrunError("Separator is found, but chunk is longer than limit", matched)
+                return self._take(end)
+            # Only a suffix shorter than the longest marker can span two feeds.
+            offset = max(0, len(self._buffer) + 1 - len(markers[-1]))
+            if offset > self._limit:
+                raise LimitOverrunError("Separator is not found, and chunk exceed the limit", offset)
+            if self._eof:
+                partial = bytes(self._buffer)
+                self._buffer.clear()
+                raise IncompleteReadError(partial, None)
+            await self._more('readuntil')
+
+    async def readline(self):
+        try:
+            return await self.readuntil()
+        except IncompleteReadError as error:
+            return error.partial
+        except LimitOverrunError as error:
+            if self._buffer.startswith(b'\n', error.consumed):
+                self._take(error.consumed + 1)
+            else:
+                self._take(len(self._buffer))
+            raise ValueError(error.args[0])
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        line = await self.readline()
+        if not line:
+            raise StopAsyncIteration
+        return line
+
+
+# CPython's protocol hooks accept events and return None unless a subclass
+# overrides them. The return value for eof_received controls half-closing.
+class BaseProtocol:
+    __slots__ = ()
+
+    def connection_made(self, transport):
+        pass
+
+    def connection_lost(self, exc):
+        pass
+
+    def pause_writing(self):
+        pass
+
+    def resume_writing(self):
+        pass
+
+
+class Protocol(BaseProtocol):
+    __slots__ = ()
+
+    def data_received(self, data):
+        pass
+
+    def eof_received(self):
+        pass
+
+
+class BufferedProtocol(BaseProtocol):
+    __slots__ = ()
+
+    def get_buffer(self, sizehint):
+        pass
+
+    def buffer_updated(self, nbytes):
+        pass
+
+    def eof_received(self):
+        pass
+
+
+class DatagramProtocol(BaseProtocol):
+    __slots__ = ()
+
+    def datagram_received(self, data, addr):
+        pass
+
+    def error_received(self, exc):
+        pass
+
+
+class SubprocessProtocol(BaseProtocol):
+    __slots__ = ()
+
+    def pipe_data_received(self, fd, data):
+        pass
+
+    def pipe_connection_lost(self, fd, exc):
+        pass
+
+    def process_exited(self):
+        pass
+
+
+class StreamReaderProtocol(Protocol):
+    def __init__(self, stream_reader, client_connected_cb=None, loop=None):
+        self._reader = stream_reader
+        self._client_connected_cb = client_connected_cb
+        self._loop = loop
+        self._transport = None
+        self._over_ssl = False
+        self._lost = False
+        self._paused = False
+        self._draining = []
+        self._closed = create_future() if loop is None else loop.create_future()
+        self._task = None
+
+    def _replace_transport(self, transport):
+        self._transport = transport
+        self._over_ssl = transport.get_extra_info('sslcontext') is not None
+
+    def connection_made(self, transport):
+        self._replace_transport(transport)
+        if self._reader is not None:
+            self._reader.set_transport(transport)
+        if self._client_connected_cb is not None:
+            writer = StreamWriter(transport, self, self._reader, self._loop)
+            result = self._client_connected_cb(self._reader, writer)
+            if result is not None and iscoroutine(result):
+                self._task = create_task(result)
+                self._task.add_done_callback(self._client_done)
+
+    def _client_done(self, task):
+        if task.cancelled() or task.exception() is not None:
+            if self._transport is not None:
+                self._transport.close()
+            if not task.cancelled():
+                raise task.exception()
+
+    def data_received(self, data):
+        if self._reader is not None:
+            self._reader.feed_data(data)
+
+    def eof_received(self):
+        if self._reader is not None:
+            self._reader.feed_eof()
+        return not self._over_ssl
+
+    def pause_writing(self):
+        assert not self._paused
+        self._paused = True
+
+    def resume_writing(self):
+        assert self._paused
+        self._paused = False
+        self._finish_drains(None)
+
+    def _finish_drains(self, exc):
+        for waiter in self._draining:
+            if not waiter.done():
+                if exc is None:
+                    waiter.set_result(None)
+                else:
+                    waiter.set_exception(exc)
+
+    async def _drain_helper(self):
+        if self._lost:
+            raise ConnectionResetError('Connection lost')
+        if self._paused:
+            waiter = create_future() if self._loop is None else self._loop.create_future()
+            self._draining.append(waiter)
+            try:
+                await waiter
+            finally:
+                self._draining.remove(waiter)
+
+    def connection_lost(self, exc):
+        self._lost = True
+        if self._reader is not None:
+            if exc is None:
+                self._reader.feed_eof()
+            else:
+                self._reader.set_exception(exc)
+        if not self._closed.done():
+            if exc is None:
+                self._closed.set_result(None)
+            else:
+                self._closed.set_exception(exc)
+        self._finish_drains(exc)
+        self._transport = None
+        self._reader = None
+        self._task = None
+
+    def _get_close_waiter(self, stream):
+        return self._closed
+
+
+class StreamWriter:
+    def __init__(self, transport, protocol, reader, loop):
+        assert reader is None or isinstance(reader, StreamReader)
+        self._transport = transport
+        self._protocol = protocol
+        self._reader = reader
+        self._loop = loop
+
+    @property
+    def transport(self):
+        return self._transport
+
+    def write(self, data):
+        self._transport.write(data)
+
+    def writelines(self, data):
+        self._transport.writelines(data)
+
+    def can_write_eof(self):
+        return self._transport.can_write_eof()
+
+    def write_eof(self):
+        return self._transport.write_eof()
+
+    def get_extra_info(self, name, default=None):
+        return self._transport.get_extra_info(name, default)
+
+    def is_closing(self):
+        return self._transport.is_closing()
+
+    def close(self):
+        return self._transport.close()
+
+    async def wait_closed(self):
+        await self._protocol._get_close_waiter(self)
+
+    async def drain(self):
+        if self._reader is not None:
+            problem = self._reader.exception()
+            if problem is not None:
+                raise problem
+        if self.is_closing():
+            await sleep(0)
+        await self._protocol._drain_helper()
+
+
+FIRST_COMPLETED = 'FIRST_COMPLETED'
+FIRST_EXCEPTION = 'FIRST_EXCEPTION'
+ALL_COMPLETED = 'ALL_COMPLETED'
+
+
+async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
+    if isfuture(fs) or iscoroutine(fs):
+        raise TypeError(f"expect a list of futures, not {type(fs).__name__}")
+    if not fs:
+        raise ValueError("Set of Tasks/Futures is empty.")
+    if return_when not in (FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED):
+        raise ValueError(f"Invalid return_when value: {return_when}")
+    tasks = set(fs)
+    if any(iscoroutine(task) for task in tasks):
+        raise TypeError("Passing coroutines is forbidden, use tasks explicitly.")
+    assert tasks, "Set of Futures is empty."
+    ready = create_future()
+    pending = tasks.copy()
+
+    def wake():
+        if not ready.done():
+            ready.set_result(None)
+
+    def finished(task):
+        pending.discard(task)
+        if not pending or return_when == FIRST_COMPLETED:
+            wake()
+        elif return_when == FIRST_EXCEPTION and not task.cancelled() and task.exception() is not None:
+            wake()
+
+    timer = None if timeout is None else call_later(timeout, wake)
+    try:
+        for task in tasks:
+            task.add_done_callback(finished)
+        await ready
+    finally:
+        if timer is not None:
+            timer.cancel()
+        for task in tasks:
+            task.remove_done_callback(finished)
+    # Other tasks can finish after wake() but before this coroutine resumes.
+    done = {task for task in tasks if task.done()}
+    return done, tasks - done
+
+
+def shield(arg):
+    inner = ensure_future(arg)
+    if inner.done():
+        return inner
+    outer = Future()
+
+    def finish(task):
+        if outer.cancelled():
+            if not task.cancelled():
+                task.exception()
+        elif task.cancelled():
+            outer.cancel()
+        elif task.exception() is not None:
+            outer.set_exception(task.exception())
+        else:
+            outer.set_result(task.result())
+
+    def detach(done):
+        if not inner.done():
+            inner.remove_done_callback(finish)
+
+    inner.add_done_callback(finish)
+    outer.add_done_callback(detach)
+    return outer
+
+
+class _Completions:
+    def __init__(self, tasks, timeout):
+        self._remaining = {ensure_future(task) for task in set(tasks)}
+        self._count = len(self._remaining)
+        self._queue = Queue()
+        self._timer = None
+        self._callback = self._complete
+        for task in self._remaining:
+            task.add_done_callback(self._callback)
+        if self._count and timeout is not None:
+            self._timer = call_later(timeout, self._expire)
+
+    def _complete(self, task):
+        if task in self._remaining:
+            self._remaining.remove(task)
+            self._queue.put_nowait(task)
+            if not self._remaining and self._timer is not None:
+                self._timer.cancel()
+
+    def _expire(self):
+        for task in self._remaining:
+            task.remove_done_callback(self._callback)
+            self._queue.put_nowait(None)
+        self._remaining.clear()
+
+    async def _take(self, resolve):
+        task = await self._queue.get()
+        if task is None:
+            raise TimeoutError
+        return task.result() if resolve else task
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self._count:
+            raise StopIteration
+        self._count -= 1
+        return self._take(True)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._count:
+            raise StopAsyncIteration
+        self._count -= 1
+        return await self._take(False)
+
+
+def as_completed(fs, *, timeout=None):
+    if isfuture(fs) or iscoroutine(fs):
+        raise TypeError(f"expects an iterable of awaitables, not {type(fs).__name__}")
+    return _Completions(fs, timeout)
 
 
 class QueueEmpty(Exception):

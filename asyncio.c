@@ -243,7 +243,8 @@ static void run_callback(Value callback, Value self) {
 }
 
 static Value add_done_callback(Value self, Value args) {
-  Value call = zx_list(zxv_callback(run_callback), zx_get(args, 0), self);
+  /* The fourth field distinguishes public registrations from internal wake-ups. */
+  Value call = zx_list(zxv_callback(run_callback), zx_get(args, 0), self, zx_bool(1));
   if (state_of(self) == PENDING) {
     zxv_append(zx_get(self, "$callbacks"), call);
   } else {
@@ -292,7 +293,65 @@ static Value cancel_method(Value self, Value args) {
   return cancel(self, py_arg(args, n, 0, kw, "msg", zx_null()));
 }
 
+static Value remove_done_callback(Value self, Value args) {
+  Value callback = zx_get(args, 0), calls = zx_get(self, "$callbacks");
+  Value remaining = zx_array();
+  for (int i = 0; i < zx_length(calls); i++) {
+    Value call = zx_get(calls, i);
+    /* A Future also queues internal wake-ups and gather continuations. Only
+     * explicit callback registrations may be removed. */
+    if (zx_length(call) != 4 || !zx_equal(zx_get(call, 1), callback)) {
+      zxv_append(remaining, call);
+    }
+  }
+  zx_set(self, "$callbacks", remaining);
+  return zx(zx_length(calls) - zx_length(remaining));
+}
+
+static Value set_exception(Value self, Value args) {
+  if (!py_absent(zx_get(self, "$coroutine"))) {
+    py_throw("RuntimeError", "Task does not support set_exception operation");
+  }
+  if (state_of(self) != PENDING) {
+    zxv_throw(error("InvalidStateError", zx("invalid state")));
+  }
+  Value value = zx_get(args, 0);
+  Value registry = zx_import("./exception_registry.c", "registry");
+  Value types = zx_get(registry, "types");
+  if (!zx_truth(
+          zx_method(registry, "matches", value, zx_get(types, "BaseException")))) {
+    py_throw("TypeError", "invalid exception object");
+  }
+  if (zx_equal(zxv_typeof(value), "function")) {
+    value = zxv_call0(value);
+  }
+  if (zx_truth(zx_method(registry, "matches", value, zx_get(types, "StopIteration")))) {
+    Value failure =
+        error("RuntimeError", zx("StopIteration interacts badly with generators and "
+                                 "cannot be raised into a Future"));
+    zx_set(failure, "__cause__", value);
+    zx_set(failure, "__context__", value);
+    value = failure;
+  }
+  finish(self, FAILED, value);
+  add_failed(zx_get(self, "$loop"), self);
+  return zx_null();
+}
+
+static Value get_loop(Value self, Value args) {
+  (void)args;
+  return zx_get(self, "$loop");
+}
+
+static Value get_coro(Value self, Value args) {
+  (void)args;
+  return zx_get(self, "$coroutine");
+}
+
 static Value set_result(Value self, Value args) {
+  if (!py_absent(zx_get(self, "$coroutine"))) {
+    py_throw("RuntimeError", "Task does not support set_result operation");
+  }
   if (state_of(self) != PENDING) {
     zxv_throw(error("InvalidStateError", zx("invalid state")));
   }
@@ -305,9 +364,11 @@ static Value itself(Value self, Value args) {
   return self;
 }
 
-static Value new_future(Value loop) {
-  Value self = zx_props("$loop", loop, "$state", PENDING, "$callbacks", zx_array(),
-                        "$awaits", 1);
+static Value initialize_future(Value self, Value loop) {
+  zx_set(self, "$loop", loop);
+  zx_set(self, "$state", PENDING);
+  zx_set(self, "$callbacks", zx_array());
+  zx_set(self, "$awaits", 1);
   zx_set(self, "then", zxv_bind(wait_for, self));
   zx_set(self, "__await__", zxv_bind(itself, self));
   zx_set(self, "done", zxv_bind(is_done, self));
@@ -315,9 +376,16 @@ static Value new_future(Value loop) {
   zx_set(self, "result", zxv_bind(result, self));
   zx_set(self, "exception", zxv_bind(exception, self));
   zx_set(self, "set_result", zxv_bind(set_result, self));
+  zx_set(self, "set_exception", zxv_bind(set_exception, self));
+  zx_set(self, "get_loop", zxv_bind(get_loop, self));
+  zx_set(self, "remove_done_callback", zxv_bind(remove_done_callback, self));
   zx_set(self, "add_done_callback", zxv_bind(add_done_callback, self));
   zx_set(self, "cancel", zxv_bind(cancel_method, self));
   return self;
+}
+
+static Value new_future(Value loop) {
+  return initialize_future(zx_object(), loop);
 }
 
 /* Tasks: the loop keeps those that aren't finished in a list, oldest first. */
@@ -448,6 +516,7 @@ static Value new_task(Value loop, Value coroutine, Value name) {
   zx_set(self, "$coroutine", coroutine);
   zx_set(self, "$name", name);
   zx_set(self, "get_name", zxv_bind(get_name, self));
+  zx_set(self, "get_coro", zxv_bind(get_coro, self));
   zx_set(self, "set_name", zxv_bind(set_name, self));
   zx_set(self, "$requests", 0);
   zx_set(self, "cancelling", zxv_bind(cancelling, self));
@@ -477,6 +546,58 @@ static void require_loop(Value loop) {
   if (!zx_truth(zx_get(loop, "$running"))) {
     py_throw("RuntimeError", "no running event loop");
   }
+}
+
+static Value running_loop(Value loop, Value args) {
+  (void)args;
+  require_loop(loop);
+  return loop;
+}
+
+static Value all_tasks(Value loop, Value args) {
+  (void)args;
+  require_loop(loop);
+  Value tasks = zx_array();
+  for (Value task = zx_get(loop, "$after"); !py_absent(task);
+       task = zx_get(task, "$after")) {
+    zxv_append(tasks, task);
+  }
+  return tasks;
+}
+
+static Value future_check(Value unused, Value args) {
+  (void)unused;
+  return zx_bool(is_future(zx_get(args, 0)));
+}
+
+static Value coroutine_check(Value unused, Value args) {
+  (void)unused;
+  return zx_bool(is_coroutine(zx_get(args, 0)));
+}
+
+static Value ensure_future(Value loop, Value args) {
+  static const char *const names[] = {"coro_or_future", "loop"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n > 1) {
+    py_throw("TypeError", "ensure_future() takes 1 positional argument");
+  }
+  py_validate_keywords(kw, n, names, 2);
+  Value object = py_require_arg(args, n, 0, kw, "coro_or_future");
+  Value owner = py_arg(args, n, 1, kw, "loop", zx_null());
+  if (!py_absent(owner) && !zx_equal(owner, loop)) {
+    py_throw("ValueError", "The future belongs to a different loop than the one "
+                           "specified as the loop argument");
+  }
+  if (is_future(object)) {
+    return object;
+  }
+  if (!is_coroutine(object) &&
+      (!is_object(object) || py_absent(zx_get(object, "__await__")))) {
+    py_throw("TypeError", "An asyncio.Future, a coroutine or an awaitable is required");
+  }
+  require_loop(loop);
+  return new_task(loop, object, zx_null());
 }
 
 static Value create_task(Value loop, Value args) {
@@ -731,8 +852,22 @@ static Value create_future(Value loop, Value args) {
   return new_future(loop);
 }
 
+/* A public Future has a Python prototype, including any subclass methods.
+ * The loop's internal waiters use the same operations on plain objects. */
+static Value init_future(Value loop, Value args) {
+  initialize_future(zx_get(args, 0), loop);
+  return zx_null();
+}
+
+static Value register_future(Value loop, Value args) {
+  Value type = zx_get(args, 0);
+  zx_set(loop, "create_future", type);
+  return type;
+}
+
 static Value current_task(Value loop, Value args) {
   (void)args;
+  require_loop(loop);
   Value task = zxv_async_get(loop);
   return py_absent(task) ? zx_null() : task;
 }
@@ -740,12 +875,20 @@ static Value current_task(Value loop, Value args) {
 static void zx_module_init(void) {
   Value loop = zx_props("$named", 0, "$failed", zx_array());
   Value errors = zx_get(zx_import("./exception_registry.c", "registry"), "types");
+  zxv_export("init_future", zxv_bind(init_future, loop));
+  zxv_export("register_future", zxv_bind(register_future, loop));
+  zx_set(loop, "create_task", zxv_bind(create_task, loop));
   zxv_export("run", zxv_bind(run_main, loop));
   zxv_export("sleep", zxv_bind(sleep_for, loop));
   zxv_export("gather", zxv_bind(gather, loop));
   zxv_export("create_task", zxv_bind(create_task, loop));
   zxv_export("create_future", zxv_bind(create_future, loop));
   zxv_export("current_task", zxv_bind(current_task, loop));
+  zxv_export("get_running_loop", zxv_bind(running_loop, loop));
+  zxv_export("pending_tasks", zxv_bind(all_tasks, loop));
+  zxv_export("isfuture", zxv_bind(future_check, loop));
+  zxv_export("iscoroutine", zxv_bind(coroutine_check, loop));
+  zxv_export("ensure_future", zxv_bind(ensure_future, loop));
   zxv_export("cancellable", zxv_bind(cancellable_value, loop));
   zxv_export("call_later", zxv_bind(call_later, loop));
   zxv_export("CancelledError", zx_get(errors, "CancelledError"));
