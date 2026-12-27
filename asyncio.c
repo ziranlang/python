@@ -644,17 +644,18 @@ static Value ensure_future(Value loop, Value args) {
   py_validate_keywords(kw, n, names, 2);
   Value object = py_require_arg(args, n, 0, kw, "coro_or_future");
   Value owner = py_arg(args, n, 1, kw, "loop", zx_null());
-  Value actual = is_future(object) ? get_loop(object, zx_null()) : loop;
+  int future = is_future(object);
+  if (!future && !is_coroutine(object) &&
+      (!is_object(object) || py_absent(zx_get(object, "__await__")))) {
+    py_throw("TypeError", "An asyncio.Future, a coroutine or an awaitable is required");
+  }
+  Value actual = future ? get_loop(object, zx_null()) : loop;
   if (!py_absent(owner) && !zx_equal(owner, actual)) {
     py_throw("ValueError", "The future belongs to a different loop than the one "
                            "specified as the loop argument");
   }
-  if (is_future(object)) {
+  if (future) {
     return object;
-  }
-  if (!is_coroutine(object) &&
-      (!is_object(object) || py_absent(zx_get(object, "__await__")))) {
-    py_throw("TypeError", "An asyncio.Future, a coroutine or an awaitable is required");
   }
   require_loop(loop);
   return new_task(loop, object, zx_null(), zx_null());

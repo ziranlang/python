@@ -5,9 +5,10 @@ Timer deadlines are absolute monotonic times. The selector owns the wait and
 returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
-from asyncio import Future, get_running_loop as _task_loop
+from asyncio import Future, ensure_future, get_running_loop as _task_loop
 from heapq import heappop, heappush
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
+from socket import socketpair
 from time import monotonic
 import sys
 import warnings
@@ -102,11 +103,22 @@ class BaseEventLoop(AbstractEventLoop):
         if self._debug and not callable(callback):
             raise TypeError('a callable object was expected by ' + method + '(), got ' + repr(callback))
 
-    def call_soon(self, callback, *args, context=None):
-        self._check_callback(callback, 'call_soon')
+    def _enqueue(self, method, callback, args, context):
+        self._check_callback(callback, method)
         handle = Handle(callback, args, self, context)
         self._ready.append(handle)
         return handle
+
+    def call_soon(self, callback, *args, context=None):
+        return self._enqueue('call_soon', callback, args, context)
+
+    def call_soon_threadsafe(self, callback, *args, context=None):
+        handle = self._enqueue('call_soon_threadsafe', callback, args, context)
+        self._write_to_self()
+        return handle
+
+    def _write_to_self(self):
+        raise NotImplementedError()
 
     def call_later(self, delay, callback, *args, context=None):
         if delay is None:
@@ -152,8 +164,7 @@ class BaseEventLoop(AbstractEventLoop):
                     self.call_exception_handler({'message': 'Exception in callback ' + repr(handle._callback),
                                                  'exception': error, 'handle': handle})
 
-    def run_forever(self):
-        global _running
+    def _check_running(self):
         self._check_closed()
         if self.is_running():
             raise RuntimeError('This event loop is already running')
@@ -163,6 +174,28 @@ class BaseEventLoop(AbstractEventLoop):
             pass
         else:
             raise RuntimeError('Cannot run the event loop while another loop is running')
+
+    def run_until_complete(self, future):
+        self._check_running()
+        future = ensure_future(future, loop=self)
+
+        def stop_on_completion(done):
+            self.stop()
+
+        # Even a completed Future schedules its callback for the next batch.
+        # Remove the registration if another callback stops the loop early.
+        future.add_done_callback(stop_on_completion)
+        try:
+            self.run_forever()
+        finally:
+            future.remove_done_callback(stop_on_completion)
+        if not future.done():
+            raise RuntimeError('Event loop stopped before Future completed.')
+        return future.result()
+
+    def run_forever(self):
+        global _running
+        self._check_running()
         _running = self
         try:
             while True:
@@ -178,12 +211,54 @@ class SelectorEventLoop(BaseEventLoop):
     def __init__(self, selector=None):
         super().__init__()
         self._selector = DefaultSelector() if selector is None else selector
+        # Register before the first select, even if no user files are ready.
+        # The byte signals readiness. The Handle in _ready owns the work.
+        self._ssock = self._csock = None
+        try:
+            self._ssock, self._csock = socketpair()
+            self._ssock.setblocking(False)
+            self._csock.setblocking(False)
+            self._watch(self._ssock.fileno(), EVENT_READ, self._read_from_self, ())
+        except BaseException:
+            if self._ssock is not None:
+                self._ssock.close()
+                self._csock.close()
+            self._selector.close()
+            raise
+
+    def _write_to_self(self):
+        writer = self._csock
+        if writer is not None:
+            try:
+                writer.send(b'\x00')
+            except BlockingIOError:
+                # A full socket is already readable by the selector.
+                pass
+            except OSError:
+                if not self.is_closed():
+                    raise
+
+    def _read_from_self(self):
+        while True:
+            try:
+                if not self._ssock.recv(4096):
+                    break
+            except InterruptedError:
+                continue
+            except BlockingIOError:
+                break
 
     def close(self):
         if not self.is_closed():
             super().close()
-            self._selector.close()
-            self._selector = None
+            try:
+                self._selector.unregister(self._ssock.fileno())
+            finally:
+                self._ssock.close()
+                self._csock.close()
+                self._ssock = self._csock = None
+                self._selector.close()
+                self._selector = None
 
     def _watch(self, fd, event, callback, args):
         self._check_closed()
