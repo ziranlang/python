@@ -157,7 +157,8 @@ static int py_is_bytes(zx_value v) {
  * materializes strided and reversed views in iteration order. */
 static zx_value py_contiguous_bytes(zx_value v) {
   if (!py_absent(v) && zxv_truth(zxv_get(v, zxv_string("$buffer")))) {
-    if (zxv_as_number(zxv_get(v, zxv_string("$stride"))) != 1) {
+    if (zxv_as_number(zxv_get(v, zxv_string("$stride"))) != 1 &&
+        !zxv_truth(zxv_get(v, zxv_string("c_contiguous")))) {
       py_throw("BufferError", "memoryview must be contiguous");
     }
     return zxv_method0(v, "$bytes");

@@ -174,3 +174,17 @@ The portable checks use explicit streams, command queues, subclass hooks,
 help topics and column layout. The raw input check uses `completekey=None`.
 The default input stream needs `sys.stdin` and interactive completion needs
 `readline`. Neither is supplied by this library asset.
+
+# Typed memory views
+
+The reference is CPython 3.13.5 running native casts over bytes and bytearrays.
+The C99 adapter retains the existing exporter and its lifetime counter. The
+first dimension can be sliced, and each row keeps its inner dimensions in C
+order. The start and length passed to other buffer consumers stay in bytes.
+The shape product is checked by dividing the available element count.
+
+The Python binding supplies the scalar codec from `ziran/python-struct`.
+This keeps wide integers and boxed floats with the importing program and
+avoids a circular dependency between the packages. The checks include
+mutations through aliases, order conversions and read-only views after the
+parent is released. No CPython object layout or host pointer is used.

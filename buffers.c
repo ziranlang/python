@@ -26,48 +26,246 @@ static int length(Value self) {
   return (int)zx_number(zx_get(self, "$count"));
 }
 
+/* $count and $start remain byte counts for buffer consumers. Only the first
+ * dimension can be sliced, so all inner dimensions are packed into one row. */
+static int item_width(Value self) {
+  Value codec = zx_get(self, "$codec");
+  return py_absent(codec) ? 1 : (int)zx_number(zx_get(codec, "size"));
+}
+
+static int row_width(Value self) {
+  Value shape = zx_get(self, "$shape");
+  int width = item_width(self);
+  for (int i = 1; i < zx_length(shape); i++) {
+    width *= (int)zx_number(zx_get(shape, i));
+  }
+  return width;
+}
+
+static int rows(Value self) {
+  int n = length(self);
+  Value shape = zx_get(self, "$shape");
+  if (py_absent(shape)) {
+    return n;
+  }
+  if (!zx_length(shape)) {
+    py_throw("TypeError", "0-dim memory has no length");
+  }
+  return (int)zx_number(zx_get(shape, 0));
+}
+
 static Value size_of(Value self, Value args) {
   (void)args;
-  return zx(length(self));
+  return zx(rows(self));
 }
 
-static int position(Value self, int index) {
-  int n = length(self);
-  if (index < 0) {
-    index += n;
-  }
-  if (index < 0 || index >= n) {
-    py_throw("IndexError", "byte index out of range");
-  }
+static int contiguous(Value self) {
+  Value shape = zx_get(self, "$shape");
+  return !zx_length(shape) || (zx_length(shape) > 1 && !length(self)) ||
+         zx_number(zx_get(shape, 0)) == 1 || zx_number(zx_get(self, "$stride")) == 1;
+}
+
+static int row_start(Value self, int index, int width) {
   return (int)(zx_number(zx_get(self, "$start")) +
-               index * zx_number(zx_get(self, "$stride")));
+               (double)index * width * zx_number(zx_get(self, "$stride")));
 }
 
-static Value read_byte(Value self, Value args) {
-  return zx_get(zx_get(self, "$data"), position(self, integer(zx_get(args, 0))));
+static int is_index(Value key) {
+  return (zxv_is_number(key) && !py_is_float(key)) ||
+         zx_equal(zxv_typeof(key), "boolean") ||
+         (!py_absent(key) &&
+          zx_equal(zxv_typeof(zx_get(key, "__index__")), "function"));
 }
 
-static Value write_byte(Value self, Value args) {
-  int at = position(self, integer(zx_get(args, 0)));
+static int position(Value self, Value key, int writing) {
+  int n = length(self);
+  if (!zx_truth(zx_get(self, "$view"))) {
+    int i = integer(key);
+    if (i < 0) {
+      i += n;
+    }
+    if (i < 0 || i >= n) {
+      py_throw("IndexError", "byte index out of range");
+    }
+    return i;
+  }
+  Value shape = zx_get(self, "$shape");
+  int dims = zx_length(shape),
+      tuple = zxv_is_array(key) && zx_truth(zx_get(key, "$tuple"));
+  if (!dims) {
+    if ((tuple && !zx_length(key)) || zx_equal(py_type_name(key), "ellipsis")) {
+      return (int)zx_number(zx_get(self, "$start"));
+    }
+    py_throw("TypeError", "invalid indexing of 0-dim memory");
+  }
+  for (int i = 0; i < (tuple ? zx_length(key) : 1); i++) {
+    if (!is_index(tuple ? zx_get(key, i) : key)) {
+      py_throw("TypeError", "memoryview: invalid slice key");
+    }
+  }
+  if (!tuple && dims > 1 && !writing) {
+    py_throw("NotImplementedError", "multi-dimensional sub-views are not implemented");
+  }
+  if ((tuple ? zx_length(key) : 1) < dims) {
+    py_throw("NotImplementedError", "sub-views are not implemented");
+  }
+  if (tuple && zx_length(key) > dims) {
+    py_throw_val("TypeError",
+                 zx_join("cannot index ", py_digits(dims), "-dimension view with ",
+                         py_digits(zx_length(key)), "-element tuple"));
+  }
+  int at = 0, width = row_width(self);
+  for (int i = 0; i < dims; i++) {
+    int extent = (int)zx_number(zx_get(shape, i));
+    long long index = py_slice_integer(tuple ? zx_get(key, i) : key);
+    if (index < 0) {
+      index += extent;
+    }
+    if (index < 0 || index >= extent) {
+      py_throw_val("IndexError",
+                   zx_join("index out of bounds on dimension ", py_digits(i + 1)));
+    }
+    if (i) {
+      width /= extent;
+    }
+    at += i ? (int)index * width : row_start(self, (int)index, width);
+  }
+  return at;
+}
+
+static Value read_at(Value self, int at) {
+  Value data = zx_get(self, "$data"), codec = zx_get(self, "$codec");
+  if (py_absent(codec)) {
+    return zx_get(data, at);
+  }
+  return zx_method(codec, "read", data, at);
+}
+
+static Value read_item(Value self, Value args) {
+  Value key = zx_get(args, 0);
+  if (zx_truth(zx_get(self, "$view")) && !zx_length(zx_get(self, "$shape")) &&
+      zx_equal(py_type_name(key), "ellipsis")) {
+    length(self);
+    return self;
+  }
+  return read_at(self, position(self, key, 0));
+}
+
+static Value write_item(Value self, Value args) {
+  length(self);
   if (zx_truth(zx_get(self, "$readonly"))) {
     py_throw("TypeError", "cannot modify read-only memory");
   }
-  zx_set(zx_get(self, "$data"), at, checked_byte(zx_get(args, 1)));
+  int at = position(self, zx_get(args, 0), 1);
+  Value data = zx_get(self, "$data"), codec = zx_get(self, "$codec"),
+        value = zx_get(args, 1);
+  if (py_absent(codec)) {
+    if (zx_truth(zx_get(self, "$view"))) {
+      if (!is_index(value)) {
+        py_throw("TypeError", "memoryview: invalid type for format 'B'");
+      }
+      long long b = py_slice_integer(value);
+      if (b < 0 || b > 255) {
+        py_throw("ValueError", "memoryview: invalid value for format 'B'");
+      }
+      value = zx(b);
+    }
+    zx_set(data, at, checked_byte(value));
+  } else {
+    Value item = zx_method(codec, "pack", value);
+    for (int i = 0; i < zx_length(item); i++) {
+      zx_set(data, at + i, zx_get(item, i));
+    }
+  }
   return zx_null();
 }
 
 static Value snapshot(Value self, Value args) {
-  (void)args;
   int n = length(self);
   Value data = zx_get(self, "$data"), result = zxv_new_bytes(zx(n));
-  for (int i = 0; i < n; i++) {
-    zx_set(result, i, zx_get(data, position(self, i)));
+  int width = zx_truth(zx_get(self, "$view")) ? row_width(self) : 1;
+  Value shape = zx_get(self, "$shape");
+  int fortran = 0;
+  if (zx_length(args) && !py_absent(shape)) {
+    Value kw;
+    size_t count = py_split_args(args, &kw);
+    Value order = py_arg(args, count, 0, kw, "order", zx("C"));
+    if (!py_absent(order) && !zxv_is_string(order)) {
+      py_throw_val("TypeError",
+                   zx_join("tobytes() argument 'order' must be str or None, not ",
+                           py_type_name(order)));
+    }
+    fortran = zx_equal(order, "F") && zx_length(shape) > 1;
+    if (!py_absent(order) && !zx_equal(order, "F") && !zx_equal(order, "C") &&
+        !zx_equal(order, "A")) {
+      py_throw("ValueError", "order must be 'C', 'F' or 'A'");
+    }
+  }
+  if (!fortran && zx_number(zx_get(self, "$stride")) == 1) {
+    int start = (int)zx_number(zx_get(self, "$start"));
+    for (int i = 0; i < n; i++) {
+      zx_set(result, i, zx_get(data, start + i));
+    }
+    return result;
+  }
+  int size = item_width(self);
+  for (int i = 0; i < n; i += size) {
+    int offset = i;
+    if (fortran) {
+      int index = i / size;
+      offset = 0;
+      for (int d = 0; d < zx_length(shape); d++) {
+        int extent = (int)zx_number(zx_get(shape, d));
+        offset = offset * extent + index % extent;
+        index /= extent;
+      }
+      offset *= size;
+    }
+    int at = row_start(self, offset / width, width) + offset % width;
+    for (int j = 0; j < size; j++) {
+      zx_set(result, i + j, zx_get(data, at + j));
+    }
+  }
+  return result;
+}
+
+static Value nested_list(Value self, Value shape, int dim, int at, int width) {
+  if (dim == zx_length(shape)) {
+    return read_at(self, at);
+  }
+  Value result = zx_array();
+  int extent = (int)zx_number(zx_get(shape, dim));
+  if (extent) {
+    width /= extent;
+  }
+  for (int i = 0; i < extent; i++) {
+    int start = dim ? at + i * width : row_start(self, i, width);
+    zxv_append(result, nested_list(self, shape, dim + 1, start, width));
   }
   return result;
 }
 
 static Value as_list(Value self, Value args) {
-  return py_to_array(snapshot(self, args));
+  if (!zx_truth(zx_get(self, "$view"))) {
+    return py_to_array(snapshot(self, args));
+  }
+  return nested_list(self, zx_get(self, "$shape"), 0,
+                     (int)zx_number(zx_get(self, "$start")), length(self));
+}
+
+static Value iterate(Value self, Value args) {
+  if (zx_truth(zx_get(self, "$view"))) {
+    length(self);
+    int dims = zx_length(zx_get(self, "$shape"));
+    if (!dims) {
+      py_throw("TypeError", "invalid indexing of 0-dim memory");
+    }
+    if (dims > 1) {
+      py_throw("NotImplementedError",
+               "multi-dimensional sub-views are not implemented");
+    }
+  }
+  return as_list(self, args);
 }
 
 static Value grow(Value self, Value args) {
@@ -103,10 +301,7 @@ static Value erase_bytes(Value self, Value args) {
       }
     }
   } else {
-    if (py_absent(key) ||
-        ((!zxv_is_number(key) || py_is_float(key)) &&
-         !zx_equal(zxv_typeof(key), "boolean") &&
-         !zx_equal(zxv_typeof(zx_get(key, "__index__")), "function"))) {
+    if (!is_index(key)) {
       py_throw_val("TypeError",
                    zx_join("bytearray indices must be integers or slices, not ",
                            py_type_name(key)));
@@ -161,15 +356,133 @@ static Value release(Value self, Value args) {
 static Value view(Value owner, int start, double stride, int n, int readonly);
 static Value wrap_array(Value data);
 
+/* The Python binding supplies struct's native scalar codec. Keep it on the
+ * view, alongside its shape, so aliases never depend on a parent's lifetime. */
+static Value derived(Value self, int start, double stride, int count, int readonly,
+                     Value shape, Value codec) {
+  Value result = view(zx_get(self, "$owner"), start, stride, count,
+                      readonly || zx_truth(zx_get(self, "$readonly")));
+  zx_set(result, "$type", zx_get(self, "$type"));
+  zx_set(result, "$shape", shape);
+  zx_set(result, "$codec", codec);
+  return result;
+}
+
+static Value view_format(Value self) {
+  Value codec = zx_get(self, "$codec");
+  return py_absent(codec) ? zx("B") : zx_get(codec, "format");
+}
+
+static int byte_format(Value codec) {
+  return py_absent(codec) ||
+         strchr("bBc", (int)zx_number(zx_get(codec, "$code"))) != NULL;
+}
+
+static Value cast_shape(Value shape, int count) {
+  if (zx_equal(shape, zx_undefined())) {
+    return zx_list(count);
+  }
+  Value out = zx_array();
+  int remaining = count;
+  for (int i = 0; i < zx_length(shape); i++) {
+    Value v = zx_get(shape, i);
+    if (!zx_equal(zxv_typeof(v), "boolean") && (!zxv_is_number(v) || py_is_float(v))) {
+      py_throw("TypeError", "memoryview.cast(): elements of shape must be integers");
+    }
+    double n = zx_number(v);
+    if (n <= 0) {
+      py_throw("ValueError",
+               "memoryview.cast(): elements of shape must be integers > 0");
+    }
+    /* Divide instead of multiplying arbitrary extents into an index. */
+    remaining = n > remaining || remaining % (int)n ? 0 : remaining / (int)n;
+    zxv_append(out, zx(n));
+  }
+  if (remaining != 1) {
+    py_throw("TypeError", "memoryview: product(shape) * itemsize != buffer size");
+  }
+  return out;
+}
+
+static Value cast_view(Value self, Value args) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value make = zx_get(args, 0), keys = py_absent(kw) ? zx_array() : zxv_keys(kw);
+  int given = (int)n - 1 + (int)zx_length(keys);
+  if (given > 2) {
+    py_throw_val("TypeError", zx_join("cast() takes at most 2 arguments (",
+                                      py_digits(given), " given)"));
+  }
+  Value fmt = py_arg(args, n, 1, kw, "format", zx_undefined());
+  Value shape = py_arg(args, n, 2, kw, "shape", zx_undefined());
+  if (zx_equal(fmt, zx_undefined())) {
+    py_throw("TypeError", "cast() missing required argument 'format' (pos 1)");
+  }
+  for (int i = 0; i < zx_length(keys); i++) {
+    Value key = zx_get(keys, i);
+    if (!zx_equal(key, "format") && !zx_equal(key, "shape")) {
+      py_throw_val("TypeError",
+                   zx_join("cast() got an unexpected keyword argument '", key, "'"));
+    }
+    if (n > 1 && zx_equal(key, "format")) {
+      py_throw("TypeError",
+               "argument for cast() given by name ('format') and position (1)");
+    }
+  }
+  if (!zxv_is_string(fmt)) {
+    py_throw_val("TypeError", zx_join("cast() argument 'format' must be str, not ",
+                                      py_absent(fmt) ? zx("None") : py_type_name(fmt)));
+  }
+  int bytes = length(self);
+  if (!contiguous(self)) {
+    py_throw("TypeError", "memoryview: casts are restricted to C-contiguous views");
+  }
+  int src_dims = zx_length(zx_get(self, "$shape")), dst_dims = 1;
+  if (!zx_equal(shape, zx_undefined())) {
+    if (!zxv_is_array(shape)) {
+      py_throw("TypeError", "shape must be a list or a tuple");
+    }
+    dst_dims = zx_length(shape);
+    if (dst_dims > 64) {
+      py_throw("ValueError", "memoryview: number of dimensions must not exceed 64");
+    }
+  }
+  if (!bytes && (src_dims != 1 || !zx_equal(shape, zx_undefined()))) {
+    py_throw("TypeError",
+             "memoryview: cannot cast view with zeros in shape or strides");
+  }
+  if (src_dims != 1 && dst_dims != 1) {
+    py_throw("TypeError", "memoryview: cast must be 1D -> ND or ND -> 1D");
+  }
+  Value codec = zx_call(make, fmt);
+  if (!byte_format(codec) && !byte_format(zx_get(self, "$codec"))) {
+    py_throw("TypeError", "memoryview: cannot cast between two non-byte formats");
+  }
+  int width = (int)zx_number(zx_get(codec, "size"));
+  if (width <= 0 || bytes % width) {
+    py_throw("TypeError", "memoryview: length is not a multiple of itemsize");
+  }
+  Value layout = cast_shape(shape, bytes / width);
+  return derived(self, (int)zx_number(zx_get(self, "$start")), 1, bytes, 0, layout,
+                 codec);
+}
+
 static Value slice(Value self, Value args) {
-  ZxRange range = py_slice_plan(args, length(self));
+  if (zx_truth(zx_get(self, "$view")) && !zx_length(zx_get(self, "$shape"))) {
+    length(self);
+    py_throw("TypeError", "invalid indexing of 0-dim memory");
+  }
+  ZxRange range = py_slice_plan(args, rows(self));
   int lo = (int)range.first, count = (int)range.count;
   if (zx_truth(zx_get(self, "$view"))) {
-    Value part = view(zx_get(self, "$owner"), count ? position(self, lo) : 0,
-                      (double)range.step * zx_number(zx_get(self, "$stride")), count,
-                      zx_truth(zx_get(self, "$readonly")));
-    zx_set(part, "$type", zx_get(self, "$type"));
-    return part;
+    int width = row_width(self);
+    Value shape = zx_get(self, "$shape"), layout = zx_list(count);
+    for (int i = 1; i < zx_length(shape); i++) {
+      zxv_append(layout, zx_get(shape, i));
+    }
+    return derived(self, count ? row_start(self, lo, width) : 0,
+                   (double)range.step * zx_number(zx_get(self, "$stride")),
+                   count * width, 0, layout, zx_get(self, "$codec"));
   }
   Value out = zxv_array();
   for (int i = 0; i < count; i++) {
@@ -184,9 +497,9 @@ static Value buffer(Value data, int start, double stride, int n) {
   Value self = zx_props("$buffer", zx_bool(1), "$data", data, "$start", start,
                         "$stride", stride, "$count", n);
   zx_set(self, "__len__", zxv_bind(size_of, self));
-  zx_set(self, "__iter__", zxv_bind(as_list, self));
-  zx_set(self, "__getitem__", zxv_bind(read_byte, self));
-  zx_set(self, "__setitem__", zxv_bind(write_byte, self));
+  zx_set(self, "__iter__", zxv_bind(iterate, self));
+  zx_set(self, "__getitem__", zxv_bind(read_item, self));
+  zx_set(self, "__setitem__", zxv_bind(write_item, self));
   zx_set(self, "__getslice__", zxv_bind(slice, self));
   zx_set(self, "$bytes", zxv_bind(snapshot, self));
   return self;
@@ -204,11 +517,9 @@ static Value wrap_array(Value data) {
  * exposes its actual stride, and a read-only alias still pins a bytearray. */
 static Value alias_view(Value self, int readonly) {
   int count = length(self);
-  Value alias = view(zx_get(self, "$owner"), zx_number(zx_get(self, "$start")),
-                     zx_number(zx_get(self, "$stride")), count,
-                     readonly || zx_truth(zx_get(self, "$readonly")));
-  zx_set(alias, "$type", zx_get(self, "$type"));
-  return alias;
+  return derived(self, (int)zx_number(zx_get(self, "$start")),
+                 zx_number(zx_get(self, "$stride")), count, readonly,
+                 zx_get(self, "$shape"), zx_get(self, "$codec"));
 }
 
 static Value to_readonly(Value self, Value args) {
@@ -235,26 +546,46 @@ static Value view_attribute(Value context, Value args) {
     return zx_get(self, "$readonly");
   }
   if (zx_equal(key, "format")) {
-    return zx("B");
+    return view_format(self);
   }
-  if (zx_equal(key, "itemsize") || zx_equal(key, "ndim")) {
-    return zx(1);
+  if (zx_equal(key, "itemsize")) {
+    return zx(item_width(self));
   }
   if (zx_equal(key, "nbytes")) {
     return zx(count);
   }
-  if (zx_equal(key, "shape")) {
-    return py_tuple_from_array(zx_list(count));
-  }
   if (zx_equal(key, "suboffsets")) {
-    return py_tuple_from_array(zxv_array());
+    return py_tuple_from_array(zx_array());
   }
-  Value stride = zx_get(self, "$stride");
+  Value shape = zx_get(self, "$shape");
+  int dims = zx_length(shape);
+  if (zx_equal(key, "ndim")) {
+    return zx(dims);
+  }
+  if (zx_equal(key, "shape")) {
+    return py_tuple_from_array(shape);
+  }
   if (zx_equal(key, "strides")) {
-    return py_tuple_from_array(zx_list(stride));
+    Value strides = zx_array();
+    double width = item_width(self);
+    for (int i = dims - 1; i >= 0; i--) {
+      zx_set(strides, i, i ? width : width * zx_number(zx_get(self, "$stride")));
+      width *= zx_number(zx_get(shape, i));
+    }
+    return py_tuple_from_array(strides);
   }
-  /* C and Fortran order coincide for a one-dimensional byte view. */
-  return zx_bool(count == 1 || zx_number(stride) == 1);
+  if (zx_equal(key, "f_contiguous")) {
+    int axes = 0;
+    for (int i = 0; i < dims; i++) {
+      if (zx_number(zx_get(shape, i)) > 1) {
+        axes++;
+      }
+    }
+    if (axes > 1 && count) {
+      return zx_bool(0);
+    }
+  }
+  return zx_bool(contiguous(self));
 }
 
 static Value view(Value owner, int start, double stride, int n, int readonly) {
@@ -265,6 +596,8 @@ static Value view(Value owner, int start, double stride, int n, int readonly) {
   }
   zx_set(self, "$owner", owner);
   zx_set(self, "$view", zx_bool(1));
+  zx_set(self, "$shape", zx_list(n));
+  zx_set(self, "$cast", zxv_bind(cast_view, self));
   zx_set(self, "$readonly", zx_bool(readonly || !writable));
   const char *fields[] = {"obj",        "readonly",   "format",       "itemsize",
                           "ndim",       "nbytes",     "shape",        "strides",
@@ -317,8 +650,9 @@ static Value make_array(Value unused, Value args) {
     }
     data = py_to_array(zxv_new_bytes(zx(n)));
   } else {
-    data = zx_truth(zx_get(object, "$buffer")) ? as_list(object, args)
-                                               : py_to_array(object);
+    data = zx_truth(zx_get(object, "$buffer"))
+               ? py_to_array(snapshot(object, zx_array()))
+               : py_to_array(object);
     for (int i = 0; i < zx_length(data); i++) {
       checked_byte(zx_get(data, i));
     }
