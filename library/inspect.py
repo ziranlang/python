@@ -16,15 +16,15 @@ def isdatadescriptor(value):
 
 
 def isfunction(value):
-    return hasattr(value, '__code__') and hasattr(value, '__name__')
+    return isinstance(value, types.FunctionType)
 
 
 def ismodule(value):
-    return hasattr(value, '__dict__') and hasattr(value, '__name__') and hasattr(value, '__spec__')
+    return isinstance(value, types.ModuleType)
 
 
 def isclass(value):
-    return hasattr(value, '__mro__') and hasattr(value, '__name__') and hasattr(value, '__bases__')
+    return isinstance(value, type)
 
 
 def signature(value):
