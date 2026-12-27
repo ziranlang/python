@@ -173,6 +173,8 @@ export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
 
+export declare function splice(...args: any[]): any;
+
 export declare function pwritev(...args: any[]): any;
 
 export declare function preadv(...args: any[]): any;

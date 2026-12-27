@@ -24,7 +24,7 @@ static Value os_stat_records(Value unused, Value args) {
 typedef struct {
   const char *name;
   int required, positional, named;
-  const char *keys[5];
+  const char *keys[6];
 } OsSignature;
 
 static Value os_fdopen(Value op, Value args) {

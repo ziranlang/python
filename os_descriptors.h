@@ -350,13 +350,21 @@ static Value os_fd_call(Value op, Value args) {
                    : posix_fallocate(fd, pos, length);
     return code ? os_failure(code, zx_null()) : zx_null();
   }
-  if (zx_equal(op, "copy_file_range")) {
+  if (zx_equal(op, "copy_file_range") || zx_equal(op, "splice")) {
     long count = integer_arg(third);
     if (count < 0) {
       py_throw("ValueError", "negative value for 'count' not allowed");
     }
     off64_t from = py_absent(fourth) ? 0 : integer_arg(fourth);
     off64_t to = py_absent(fifth) ? 0 : integer_arg(fifth);
+    if (zx_equal(op, "splice")) {
+      Value given = zx_get(args, 5);
+      unsigned flags = zx_equal(given, zx_undefined()) ? 0 : os_unsigned(given, 1, 0);
+      return os_checked(splice(fd, py_absent(fourth) ? NULL : &from,
+                               wait_integer(second), py_absent(fifth) ? NULL : &to,
+                               count, flags),
+                        1);
+    }
     return os_checked(copy_file_range(fd, py_absent(fourth) ? NULL : &from,
                                       wait_integer(second),
                                       py_absent(fifth) ? NULL : &to, count, 0),

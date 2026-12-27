@@ -45,6 +45,7 @@ static const OsSignature descriptor_signatures[] = {
     {"writev", 2, 2, 0, {NULL}},
     {"preadv", 3, 4, 0, {NULL}},
     {"pwritev", 3, 4, 0, {NULL}},
+    {"splice", 3, 6, 6, {"src", "dst", "count", "offset_src", "offset_dst", "flags"}},
 };
 
 #include "os_arguments.h"
@@ -145,6 +146,7 @@ static void zx_module_init(void) {
   zxv_export("writev", zxv_bind(os_descriptor, zx(39)));
   zxv_export("preadv", zxv_bind(os_descriptor, zx(40)));
   zxv_export("pwritev", zxv_bind(os_descriptor, zx(41)));
+  zxv_export("splice", zxv_bind(os_descriptor, zx(42)));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx("/bin:/usr/bin"));

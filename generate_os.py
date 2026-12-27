@@ -36,7 +36,7 @@ DESCRIPTORS = (
     'pipe', 'pipe2', 'eventfd', 'eventfd_read', 'eventfd_write', 'get_blocking', 'set_blocking',
     'get_inheritable', 'set_inheritable', 'access', 'fchmod', 'fchdir', 'posix_fadvise',
     'posix_fallocate', 'truncate', 'ftruncate', 'fsync', 'fdatasync', 'isatty', 'strerror',
-    'copy_file_range', 'sendfile', 'readv', 'writev', 'preadv', 'pwritev',
+    'copy_file_range', 'sendfile', 'readv', 'writev', 'preadv', 'pwritev', 'splice',
 )
 
 
@@ -58,7 +58,7 @@ def descriptor_signatures():
         required = sum(p.default is inspect.Parameter.empty for p in params)
         positional = sum(p.kind != p.KEYWORD_ONLY for p in params)
         named = [json.dumps(p.name) for p in params if p.kind != p.POSITIONAL_ONLY]
-        assert (not named or len(named) == len(params)) and len(params) <= 5
+        assert (not named or len(named) == len(params)) and len(params) <= 6
         fields = ', '.join(named) or 'NULL'
         lines.append(f'    {{"{name}", {required}, {positional}, {len(named)}, {{{fields}}}}},')
     return lines + ['};', '']
