@@ -3,6 +3,7 @@
 
 #include "os_posix.h"
 #include "os_encoding.h"
+#include "py_equal.h"
 #include <sched.h>
 
 /* Use the same file table as open() and pathlib. Only the Python boundary
@@ -56,6 +57,130 @@ typedef struct {
 
 static Value os_fdopen(Value op, Value args) {
   return zx_call(OS_FS, op, args);
+}
+
+/* These are Python functions, with Python's keyword and arity diagnostics. */
+static Value os_env_arguments(Value op, Value args, Value *missing) {
+  const char *first = missing ? "key" : "env";
+  size_t count = missing ? 2 : 1;
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (!py_absent(kw)) {
+    Value names = zxv_keys(kw);
+    for (int i = 0; i < zx_length(names); i++) {
+      Value key = zx_get(names, i);
+      if (!zx_equal(key, first) && !(missing && zx_equal(key, "default"))) {
+        py_throw_val("TypeError",
+                     zx_join(op, "() got an unexpected keyword argument '", key, "'"));
+      }
+      if (n > (zx_equal(key, first) ? 0 : 1)) {
+        py_throw_val("TypeError",
+                     zx_join(op, "() got multiple values for argument '", key, "'"));
+      }
+    }
+  }
+  if (n > count) {
+    py_throw_val("TypeError",
+                 zx_join(op, "() takes from ", missing ? "1 to 2" : "0 to 1",
+                         " positional arguments but ", py_digits(n), " were given"));
+  }
+  Value value = py_arg(args, n, 0, kw, first, zx_undefined());
+  if (missing) {
+    if (zx_equal(value, zx_undefined())) {
+      py_throw_val("TypeError",
+                   zx_join(op, "() missing 1 required positional argument: 'key'"));
+    }
+    *missing = py_arg(args, n, 1, kw, "default", zx_null());
+  }
+  return value;
+}
+
+/* A lookup in the environment mapping accepts keys containing NUL or '='.
+ * Such keys cannot name a POSIX entry. Do not pass them to the C path API. */
+static Value os_getenv(Value op, Value args) {
+  Value missing;
+  Value key = os_env_arguments(op, args, &missing);
+  int bytes = zx_equal(op, "getenvb");
+  if (bytes ? (!py_is_bytes(key) || !zx_equal(py_type_name(key), "bytes"))
+            : !zxv_is_string(key)) {
+    py_throw_val("TypeError", zx_join(bytes ? "bytes" : "str", " expected, not ",
+                                      py_type_name(key)));
+  }
+  key = os_decode(key);
+  for (int i = 0; i < zx_length(key); i++) {
+    int c = zx_char_code(key, i);
+    if (!c || c == '=') {
+      return missing;
+    }
+  }
+  Value value = zx_call(OS_FS, "env", key);
+  if (py_absent(value)) {
+    return missing;
+  }
+  return bytes ? os_encode(value) : value;
+}
+
+static Value os_read_entry(Value request, Value args) {
+  (void)args;
+  Value env = zx_get(request, 0), name = zx_get(request, 1);
+  if (zxv_is_string(name)) {
+    if (py_absent(zx_get(env, "get"))) {
+      py_throw_val("AttributeError",
+                   zx_join("'", py_type_name(env), "' object has no attribute 'get'"));
+    }
+    return zx_method(env, "get", name);
+  }
+  if (py_absent(zx_get(env, "__getitem__"))) {
+    return zx_undefined();
+  }
+  return zx_method(env, "__getitem__", name);
+}
+
+/* dict compares byte keys by value. Mapping subclasses may accept only
+ * one key type, and must see the same get and subscript calls as in Python. */
+static Value os_exec_entry(Value env, Value name) {
+  if (py_is_map(env)) {
+    return zx_method(env, "get", py_map_key(env, name));
+  }
+  Value result = zxv_protect(zxv_bind(os_read_entry, zx_list(env, name)));
+  Value item = zx_get(result, 1);
+  if (zx_truth(zx_get(result, 0))) {
+    return item;
+  }
+  Value kind = zx_get(item, "kind");
+  if (zx_equal(kind, "TypeError") ||
+      (!zxv_is_string(name) && zx_equal(kind, "KeyError"))) {
+    return zx_undefined();
+  }
+  zxv_throw(item);
+  return zx_undefined();
+}
+
+static Value os_exec_path(Value op, Value args) {
+  Value env = os_env_arguments(op, args, NULL);
+  Value path;
+  if (py_absent(env)) {
+    path = zx_call(OS_FS, "env", "PATH");
+  } else {
+    path = os_exec_entry(env, zx("PATH"));
+    Value alternative = os_exec_entry(env, os_encode(zx("PATH")));
+    if (!zx_equal(alternative, zx_undefined())) {
+      if (!py_absent(path)) {
+        py_throw("ValueError", "env cannot contain 'PATH' and b'PATH' keys");
+      }
+      path = alternative;
+    }
+  }
+  if (py_absent(path)) {
+    path = zx(OS_DEFPATH);
+  } else if (py_is_bytes(path)) {
+    path = os_decode(path);
+  }
+  if (!zxv_is_string(path) && py_absent(zx_get(path, "split"))) {
+    py_throw_val("AttributeError",
+                 zx_join("'", py_type_name(path), "' object has no attribute 'split'"));
+  }
+  return zx_method(path, "split", OS_PATHSEP);
 }
 
 static Value os_mask(Value op, Value args) {

@@ -24,3 +24,10 @@ These pure operations need the Linux status layout on all hosts, even in a
 browser. I checked the layout against glibc `bits/waitstatus.h` (LGPL 2.1 or
 later) and the results against CPython, including signal deaths, stops and
 continuations. No libc or CPython implementation code is included.
+
+`getenv` and `getenvb` read inherited keys through the existing C environment
+in `builtin_io.c`. They keep empty values separate from missing keys. The
+host interface supplies strings, so arbitrary non-UTF-8 host bytes cannot yet
+be recovered. `get_exec_path` also accepts user mappings with text or byte
+keys, decodes byte paths with surrogateescape and preserves empty components.
+Environment enumeration and mutation through `os.environ` remain separate work.

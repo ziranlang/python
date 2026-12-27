@@ -344,6 +344,12 @@ export declare function sched_get_priority_max(...args: any[]): any;
 
 export declare function sched_get_priority_min(...args: any[]): any;
 
+export declare function get_exec_path(...args: any[]): any;
+
+export declare function getenvb(...args: any[]): any;
+
+export declare function getenv(...args: any[]): any;
+
 export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
