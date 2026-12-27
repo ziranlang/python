@@ -190,6 +190,7 @@
     "library/posix.py",
     "library/select.py",
     "library/selectors.py",
+    "library/_asyncio_events.py",
     "library/_socket.py",
     "library/socket.py",
     "library/tempfile.py",

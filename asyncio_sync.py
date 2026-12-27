@@ -32,11 +32,19 @@ def all_tasks(loop=None):
     return set(pending_tasks())
 
 
+def _queue_done(callback, registration):
+    future, context = registration
+    future.get_loop().call_soon(callback, future, context=context)
+
+
 class Future:
+    # The policy module installs its accessor when explicit loops are linked.
+    _get_loop = None
+
     def __init__(self, *, loop=None):
-        if loop is not None and loop is not get_running_loop():
-            raise RuntimeError("Future attached to a different loop")
-        init_future(self)
+        if loop is None and Future._get_loop is not None:
+            loop = Future._get_loop()
+        init_future(self, loop, _queue_done)
 
 
 class Handle:

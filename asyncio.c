@@ -78,6 +78,17 @@ static void call_soon(Value call) {
 
 /* Futures: the results that tasks, sleeps and gather wait for. */
 
+/* Explicit loops drain their own ready queues. Keep internal task wakeups
+ * on the runner, but send public callbacks to the future's actual owner. */
+static void schedule_callback(Value self, Value call) {
+  Value enqueue = zx_get(self, "$enqueue");
+  if (!py_absent(enqueue) && zx_truth(zx_get(call, 3))) {
+    zxv_call2(enqueue, zx_get(call, 1), zx_get(call, 2));
+  } else {
+    call_soon(call);
+  }
+}
+
 static void finish(Value self, int state, Value value) {
   if (state_of(self) != PENDING) {
     return;
@@ -87,7 +98,7 @@ static void finish(Value self, int state, Value value) {
   zx_set(self, "$value", value);
   zx_set(self, "$callbacks", zx_array());
   for (int i = 0; i < zx_length(callbacks); i++) {
-    call_soon(zx_get(callbacks, i));
+    schedule_callback(self, zx_get(callbacks, i));
   }
 }
 
@@ -182,6 +193,10 @@ static Value wait_for(Value self, Value args) {
     return zx_undefined();
   }
   Value task = zxv_async_get(zx_get(self, "$loop"));
+  if (!py_absent(task) && !py_absent(zx_get(self, "$owner"))) {
+    zxv_call1(reject, error("RuntimeError", zx("Future attached to a different loop")));
+    return zx_undefined();
+  }
   if (zx_equal(task, self)) {
     Value name = zx_get(self, "$name");
     zxv_call1(reject, error("RuntimeError",
@@ -271,7 +286,7 @@ static Value add_done_callback(Value self, Value args) {
   if (state_of(self) == PENDING) {
     zxv_append(zx_get(self, "$callbacks"), call);
   } else {
-    call_soon(call);
+    schedule_callback(self, call);
   }
   return zx_null();
 }
@@ -363,7 +378,8 @@ static Value set_exception(Value self, Value args) {
 
 static Value get_loop(Value self, Value args) {
   (void)args;
-  return zx_get(self, "$loop");
+  Value owner = zx_get(self, "$owner");
+  return py_absent(owner) ? zx_get(self, "$loop") : owner;
 }
 
 static Value get_coro(Value self, Value args) {
@@ -628,7 +644,8 @@ static Value ensure_future(Value loop, Value args) {
   py_validate_keywords(kw, n, names, 2);
   Value object = py_require_arg(args, n, 0, kw, "coro_or_future");
   Value owner = py_arg(args, n, 1, kw, "loop", zx_null());
-  if (!py_absent(owner) && !zx_equal(owner, loop)) {
+  Value actual = is_future(object) ? get_loop(object, zx_null()) : loop;
+  if (!py_absent(owner) && !zx_equal(owner, actual)) {
     py_throw("ValueError", "The future belongs to a different loop than the one "
                            "specified as the loop argument");
   }
@@ -903,7 +920,12 @@ static Value create_future(Value loop, Value args) {
 /* A public Future has a Python prototype, including any subclass methods.
  * The loop's internal waiters use the same operations on plain objects. */
 static Value init_future(Value loop, Value args) {
-  initialize_future(zx_get(args, 0), loop);
+  Value self = initialize_future(zx_get(args, 0), loop);
+  Value owner = zx_get(args, 1);
+  if (!py_absent(owner) && !zx_equal(owner, loop)) {
+    zx_set(self, "$owner", owner);
+    zx_set(self, "$enqueue", zx_get(args, 2));
+  }
   return zx_null();
 }
 
