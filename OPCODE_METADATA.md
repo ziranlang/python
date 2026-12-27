@@ -48,7 +48,11 @@ numbers around the valid range, every public base opcode across operands and
 jump branches, specialized opcode rejection, integer boundaries and fresh
 descriptor lists. Six independent frontend examples call the same C99 entry.
 
-This establishes those introspection operations only. CPython code objects and
-`get_executor` remain unsupported. Specialization statistics are unavailable,
-matching the non-`Py_STATS` reference build. The higher-level `opcode` and `dis`
-modules and arbitrary Python versions are not established by these operations.
+`library/opcode.py` builds the public `opcode` name and classification lists
+from these two adapters. It preserves unassigned slots, map order, and the
+shared `hasjump` and `hasjrel` list. The public fixture compares the names,
+flags and both jump branches for every mapped code against CPython 3.13.5.
+
+These checks do not cover private inline cache layouts, `dis`, CPython code
+objects or `get_executor`. Specialization statistics are unavailable on the
+reference build without `Py_STATS`.
