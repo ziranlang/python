@@ -121,6 +121,7 @@
       "edge.c",
       "printable.c",
       "py_common.h",
+      "py_members.h",
       "py_args.h",
       "py_slice.h",
       "py_values.h",
