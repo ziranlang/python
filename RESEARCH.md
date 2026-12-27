@@ -216,3 +216,12 @@ Both source and destination must have the same format and element count.
 Reading the source before writing protects overlapping slices, including
 strided views on the same exporter. The reference exercises byte, signed
 byte and native unsigned short formats and released and read-only views.
+
+# Markup declarations
+
+`library/_markupbase.py` adapts the parser subclass hooks from
+[CPython 3.13.5](https://github.com/python/cpython/blob/v3.13.5/Lib/_markupbase.py)
+under PSF License Version 2 (`LICENSE-CPython.txt`). Entity and notation
+scanners share the handling of external identifiers. The comparison covers
+partial input at each character boundary, declaration and comment callbacks,
+internal subsets, marked sections, and positions after malformed input.
