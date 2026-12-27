@@ -1,4 +1,4 @@
-/* fcntl.py supplies the positional signature and defaults. */
+/* fcntl.py and select.py supply the positional signature and defaults. */
 static Value os_file_control(Value op, Value args) {
   return zx_call(OS_FS, "descriptor", op, args);
 }

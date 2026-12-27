@@ -88,6 +88,8 @@ static void zx_module_init(void) {
   zxv_export("_python_numeric", zxv_bind(os_numeric, zx_null()));
   zxv_export("_fcntl", zxv_bind(os_file_control, zx("fcntl")));
   zxv_export("_flock", zxv_bind(os_file_control, zx("flock")));
+  zxv_export("_select", zxv_bind(os_file_control, zx("select")));
+  zxv_export("_poll", zxv_bind(os_file_control, zx("poll")));
   zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));
   zxv_export("DirEntry", os_entry_class());
   zxv_export("stat", zxv_bind(os_read_stat, zx("stat")));

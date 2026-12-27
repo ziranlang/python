@@ -227,10 +227,17 @@ static Value os_unsigned_value(uint64_t number) {
 #include "os_linux.h"
 #include "os_xattr.h"
 #include "os_timer.h"
+#include "os_select.h"
 
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "select")) {
+    return os_select(args);
+  }
+  if (zx_equal(op, "poll")) {
+    return os_poll(first, second);
+  }
   if (zx_equal(op, "open") || zx_equal(op, "access") || zx_equal(op, "truncate")) {
     return os_path_descriptor(op, args);
   }
