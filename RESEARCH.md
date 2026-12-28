@@ -273,3 +273,19 @@ bytes and counts as one input character. `python-codecs` depends on Python,
 so importing it into the base file adapter would create a dependency cycle.
 This change supports write-only text streams. Reading or updating a file with
 that error policy remains unsupported.
+
+# Email transfer encodings
+
+The `library/email` adapters follow CPython 3.13.5 `Lib/email` under PSF
+License Version 2 (`LICENSE-CPython.txt`). They use the existing C99
+`python-binascii` Base64 conversion and exceptions. The C99 quoted-printable
+writer wraps at 76 columns and has different header punctuation rules.
+`email.quoprimime` needs distinct header and body alphabets, adjustable line
+widths, and preservation of malformed escapes. Those policies stay in the
+Python adapter. The encoded-word reader uses Python string positions so an
+astral character before a match does not displace the payload. Text payloads
+use the raw Unicode escape representation required by `decode_header`.
+
+The supported scope is string input to `decode_header`, Base64 and
+quoted-printable header and body functions, and the header parsing error
+hierarchy. It does not include `Header` objects or the message parser.
