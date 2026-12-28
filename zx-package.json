@@ -192,6 +192,7 @@
     "library/_pylong.py",
     "library/_suggestions.py",
     "library/inspect.py",
+    "library/logging.py",
     "library/fcntl.py",
     "library/opcode.py",
     "library/posix.py",

@@ -55,7 +55,7 @@ static Value input_line(Value unused, Value args) {
  * contents, while each Python file object owns its cursor and lifetime. */
 typedef struct PyFile {
   FILE *file;
-  int binary, readable, writable, fd;
+  int binary, readable, writable, fd, backslash;
   double id;
   struct PyFile *next;
 } PyFile;
@@ -335,6 +335,33 @@ static Value readline_file(Value self, Value args) {
   return read_data(self, args, 1);
 }
 
+/* UTF-8 encodes every scalar value. Only isolated surrogates require an
+ * escape. Keep the input character count separate from the encoded length. */
+static Value escape_output(Value value, int *characters) {
+  size_t length = (size_t)zx_length(value), used = 0;
+  if (length > (SIZE_MAX - 1) / 6) {
+    py_throw("OverflowError", "text is too long");
+  }
+  size_t capacity = length * 6;
+  char *bytes = malloc(capacity + 1);
+  if (!bytes) {
+    py_throw("MemoryError", "cannot encode text");
+  }
+  for (size_t at = 0; at < length;) {
+    unsigned point = py_string_point(value, &at);
+    if (point >= 0xd800 && point <= 0xdfff) {
+      snprintf(bytes + used, 7, "\\u%04x", point);
+      used += 6;
+    } else {
+      zx_text_utf8_put(point, bytes, capacity, &used);
+    }
+    (*characters)++;
+  }
+  Value result = py_make_bytes((const uint8_t *)bytes, used);
+  free(bytes);
+  return result;
+}
+
 static Value write_file(Value self, Value args) {
   check_arity(args, 1, 1);
   PyFile *entry = require_file(self);
@@ -353,7 +380,10 @@ static Value write_file(Value self, Value args) {
   } else if (!zxv_is_string(value)) {
     py_throw("TypeError", "write requires a string");
   }
-  Value bytes = entry->binary ? value : utf8_bytes(value);
+  int characters = 0;
+  Value bytes = entry->binary      ? value
+                : entry->backslash ? escape_output(value, &characters)
+                                   : utf8_bytes(value);
   int written = 0;
   for (int i = 0; i < zx_length(bytes); i++) {
     int byte = (int)byte_at(bytes, i);
@@ -373,7 +403,7 @@ static Value write_file(Value self, Value args) {
     }
   }
   stream_position(entry);
-  return zx(written);
+  return zx(entry->backslash ? characters : written);
 }
 
 /* Keep metadata and stream operations in this translation unit. The portable
@@ -672,6 +702,7 @@ static Value open_file(Value from_os, Value args) {
   Value path = wrapped ? input : filename(input);
   Value mode = py_arg(args, count, 1, kw, "mode", zx("r"));
   Value encoding = py_arg(args, count, 3, kw, "encoding", zx_null());
+  Value errors = py_arg(args, count, 4, kw, "errors", zx_null());
   int closefd = py_truth(py_arg(args, count, 6, kw, "closefd", zx_bool(1)));
   int buffering = wait_integer(py_arg(args, count, 2, kw, "buffering", zx(-1)));
   if (!zxv_is_string(mode)) {
@@ -681,10 +712,8 @@ static Value open_file(Value from_os, Value args) {
     py_throw("ValueError", "Cannot use closefd=False with file name");
   }
   if ((!wrapped && buffering != -1) ||
-      !py_absent(py_arg(args, count, 4, kw, "errors", zx_null())) ||
       !py_absent(py_arg(args, count, 5, kw, "newline", zx_null()))) {
-    py_throw("NotImplementedError",
-             "unsupported file buffering, errors or newline option");
+    py_throw("NotImplementedError", "unsupported file buffering or newline option");
   }
   int op = 0, binary = 0, text_mode = 0, update = 0;
   for (int i = 0; i < zx_length(mode); i++) {
@@ -715,6 +744,17 @@ static Value open_file(Value from_os, Value args) {
     if (!zx_equal(name, "utf-8") && !zx_equal(name, "utf8") &&
         !zx_equal(name, "utf_8")) {
       py_throw("LookupError", "only UTF-8 files are supported");
+    }
+  }
+  if (!py_absent(errors)) {
+    if (binary) {
+      py_throw("ValueError", "binary mode doesn't take an errors argument");
+    }
+    if (!zxv_is_string(errors)) {
+      py_throw("TypeError", "errors must be a string");
+    }
+    if (!zx_equal(errors, "backslashreplace") || op == 'r' || update) {
+      py_throw("NotImplementedError", "unsupported file error handler or mode");
     }
   }
   if (!binary && !buffering) {
@@ -762,10 +802,14 @@ static Value open_file(Value from_os, Value args) {
   entry->id = ++serial;
   entry->file = file;
   entry->binary = binary;
+  entry->backslash = !py_absent(errors);
   entry->readable = update || op == 'r';
   entry->writable = update || op != 'r';
   Value self = zx_props("$handle", entry->id, "name", py_is_bytes(input) ? input : path,
                         "mode", mode, "closed", zx_bool(0));
+  if (!binary) {
+    zx_set(self, "errors", entry->backslash ? errors : zx("strict"));
+  }
   if (!buffering) {
     zx_set(self, "$raw", zx_bool(1));
     zx_set(self, "closefd", zx_bool(closefd));

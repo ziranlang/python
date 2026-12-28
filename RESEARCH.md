@@ -251,3 +251,25 @@ It uses the existing UTF-8 encoder and applies CPython's byte limits, edit costs
 and tie order to a single row of up to 41 integers. CPython's extension uses its
 own string and list layout. Both adapters use PSF License Version 2 references
 (`LICENSE-CPython.txt`).
+
+# Python logging
+
+The portable adapter in `library/logging.py` implements logger hierarchy,
+record creation, filters, adapters, formatting and stream and file handlers.
+The reference is the installed CPython 3.13.5 `Lib/logging/__init__.py`
+(PSF License Version 2, see `LICENSE-CPython.txt`). The format validation
+patterns and error messages follow that implementation. The SDK has no
+shared logging registry. Python owns logger identity, propagation, thresholds
+and record replacement. The implementation uses the existing `string`, `re`,
+`traceback`, `time` and file APIs. SDK library frames have no user positions,
+so caller lookup starts at the first visible frame. Thread, process and task
+metadata, automatic shutdown and the `config` and `handlers` submodules remain
+outside this implementation.
+
+File logging requests `backslashreplace` for UTF-8 output. The Python file
+adapter uses `py_string_point` to preserve explicit surrogates and the shared
+C99 `zx_text_utf8_put` for scalar values. A lone surrogate produces six ASCII
+bytes and counts as one input character. `python-codecs` depends on Python,
+so importing it into the base file adapter would create a dependency cycle.
+This change supports write-only text streams. Reading or updating a file with
+that error policy remains unsupported.
