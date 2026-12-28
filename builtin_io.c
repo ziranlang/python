@@ -5,6 +5,8 @@
 #include "../bytes/utf8.h"
 #include <zx.h>
 #include <sys/stat.h>
+#include <pwd.h>
+#include <grp.h>
 
 static Value file_text(Value bytes);
 static Value os_failure(int code, Value path);
@@ -474,6 +476,28 @@ static Value filesystem(Value ignored, Value args) {
   }
   if (zx_equal(op, "descriptor")) {
     return os_fd_call(arg, other);
+  }
+  if (zx_equal(op, "can_set_owner")) {
+    /* Archive ownership is privileged. A host without an effective user
+     * cannot authorize a change of owner. */
+    return zx_bool(geteuid() == 0);
+  }
+  if (zx_equal(op, "owner_id")) {
+    char *name = path_name(arg);
+    Value id = zx_null();
+    if (zx_truth(other)) {
+      struct group *group = getgrnam(name);
+      if (group) {
+        id = zx(group->gr_gid);
+      }
+    } else {
+      struct passwd *user = getpwnam(name);
+      if (user) {
+        id = zx(user->pw_uid);
+      }
+    }
+    free(name);
+    return id;
   }
   if (zx_equal(op, "umask")) {
     unsigned previous = __c_creation_mask;
