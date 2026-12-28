@@ -16,7 +16,7 @@ whereas `fspath` also preserves bytes and must return the original object.
 The three configuration name dictionaries preserve the reference insertion
 order and are shared by `os` and `posix`. Their public numbers are Linux
 selectors, independent of the C library's numbering on a particular host.
-`pathconf`, `fpathconf` and `sysconf` look up names in those live dictionaries.
+`confstr`, `pathconf`, `fpathconf` and `sysconf` resolve names in those dictionaries.
 Files and pipes use the image's descriptor table. Fixed path limits may be
 available for a missing path or closed descriptor. A filesystem's hard link
 limit can differ from that of the filesystem hosting the interpreter.
@@ -26,7 +26,16 @@ and option levels where the ZX C library uses a different ABI. The process
 provider supplies live processor, memory and resource data on Linux.
 `SC_MINSIGSTKSZ` requires the kernel's signal frame size and currently raises
 `NotImplementedError`. A browser has no Linux process configuration provider.
-Scheduler priority limits come from `<sched.h>` after argument conversion.
+`cpu_count` queries the online processor count and returns `None` when the
+provider cannot determine it. `ctermid` uses the C library's controlling
+terminal path. Scheduler priority limits come from `<sched.h>`.
+
+`confstr` describes the pinned x86-64 Linux build environment. Its 64 numeric
+selectors include 27 names exposed by CPython. The generator reads glibc's
+`<unistd.h>` selector groups, LP64 flags and libc version via `cc -E`. The
+GNU version fields identify the reference ABI. They do not detect the C
+library running the image. The generator does not sample `os.confstr`.
+The test program compares all strings with Python on the reference system.
 
 The status functions decode an integer supplied by the caller. The host
 process module uses native wait macros when it manages real child processes.
@@ -40,4 +49,8 @@ in `builtin_io.c`. They keep empty values separate from missing keys. The
 host interface supplies strings, so arbitrary non-UTF-8 host bytes cannot yet
 be recovered. `get_exec_path` also accepts user mappings with text or byte
 keys, decodes byte paths with surrogateescape and preserves empty components.
-Environment enumeration and mutation through `os.environ` remain separate work.
+`putenv` and `unsetenv` change the image's C environment with `setenv` and
+`unsetenv`. Python preserves each affected key before its first change so
+`getenv`, `getenvb` and `get_exec_path` keep reading their initial mapping.
+The host process stays unchanged. Enumeration and mutation through
+`os.environ` remain separate work.

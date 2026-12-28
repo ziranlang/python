@@ -26,17 +26,18 @@ static Value os_config_names(const OsSelector *entries, size_t count) {
   return result;
 }
 
+static Value os_raise_errno(int code) {
+  Value message = zx_call(OS_FS, "descriptor", "strerror", zx_list(code));
+  Value types = zxv_import("./exceptions.c", "types");
+  zxv_throw(zx_call(zx_get(types, "OSError"), code, message));
+  return zx_null();
+}
+
 static Value os_priority(Value op, Value args) {
   int policy = wait_integer(os_argument(op, "policy", args));
   int limit = zx_equal(op, "sched_get_priority_min") ? sched_get_priority_min(policy)
                                                      : sched_get_priority_max(policy);
-  if (limit < 0) {
-    int code = errno;
-    Value message = zx_call(OS_FS, "descriptor", "strerror", zx_list(code));
-    Value types = zxv_import("./exceptions.c", "types");
-    zxv_throw(zx_call(zx_get(types, "OSError"), code, message));
-  }
-  return zx(limit);
+  return limit < 0 ? os_raise_errno(errno) : zx(limit);
 }
 
 static Value os_filename(Value value) {
@@ -98,6 +99,43 @@ static Value os_env_arguments(Value op, Value args, Value *missing) {
   return value;
 }
 
+/* Direct putenv/unsetenv calls bypass Python's mapping. Preserve each key
+ * before its first mutation, including a previously absent value. */
+static Value os_environment_snapshot;
+
+static Value os_environment_entry(Value key) {
+  Value saved = zx_method(os_environment_snapshot, "get", key);
+  return zx_equal(saved, zx_undefined()) ? zx_call(OS_FS, "env", key) : saved;
+}
+
+static Value os_env_operand(Value arg) {
+  Value value = os_filename(arg);
+  if (py_is_bytes(value) && !zx_equal(py_type_name(value), "bytes")) {
+    py_throw_val("TypeError", zx_join("expected str, bytes or os.PathLike object, not ",
+                                      py_type_name(value)));
+  }
+  Value text = os_decode(os_encode(value));
+  for (int i = 0; i < zx_length(text); i++) {
+    if (!zx_char_code(text, i)) {
+      py_throw("ValueError", "embedded null byte");
+    }
+  }
+  return text;
+}
+
+static Value os_change_environment(Value op, Value fields) {
+  Value key = os_env_operand(zx_get(fields, 0));
+  int put = zx_equal(op, "putenv");
+  Value value = put ? os_env_operand(zx_get(fields, 1)) : zx_null();
+  if (put && zx_number(zx_method(key, "indexOf", "=")) >= 0) {
+    py_throw("ValueError", "illegal environment variable name");
+  }
+  if (!zx_truth(zx_method(os_environment_snapshot, "has", key))) {
+    zx_method(os_environment_snapshot, "set", key, zx_call(OS_FS, "env", key));
+  }
+  return zx_call(OS_FS, "descriptor", op, zx_list(key, value));
+}
+
 /* A lookup in the environment mapping accepts keys containing NUL or '='.
  * Such keys cannot name a POSIX entry. Do not pass them to the C path API. */
 static Value os_getenv(Value op, Value args) {
@@ -116,7 +154,7 @@ static Value os_getenv(Value op, Value args) {
       return missing;
     }
   }
-  Value value = zx_call(OS_FS, "env", key);
+  Value value = os_environment_entry(key);
   if (py_absent(value)) {
     return missing;
   }
@@ -163,7 +201,7 @@ static Value os_exec_path(Value op, Value args) {
   Value env = os_env_arguments(op, args, NULL);
   Value path;
   if (py_absent(env)) {
-    path = zx_call(OS_FS, "env", "PATH");
+    path = os_environment_entry(zx("PATH"));
   } else {
     path = os_exec_entry(env, zx("PATH"));
     Value alternative = os_exec_entry(env, os_encode(zx("PATH")));

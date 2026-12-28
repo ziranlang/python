@@ -6,10 +6,9 @@ static Value os_file_control(Value op, Value args) {
 
 /* os and posix share the same dictionaries. CPython resolves a symbolic
  * key in the live dictionary, then uses the resulting Linux ABI number. */
-static Value os_pathconf_names, os_sysconf_names;
+static Value os_confstr_names, os_pathconf_names, os_sysconf_names;
 
-static const OsSelector *os_selector(Value name, Value names, const OsSelector *table,
-                                     size_t n) {
+static int os_configuration_key(Value name, Value names) {
   if (zxv_is_string(name)) {
     name = zx_method(names, "get", name);
     if (zx_equal(name, zx_undefined())) {
@@ -20,7 +19,12 @@ static const OsSelector *os_selector(Value name, Value names, const OsSelector *
       !zx_equal(zxv_typeof(name), "bigint")) {
     py_throw("TypeError", "configuration names must be strings or integers");
   }
-  int key = wait_integer(name);
+  return wait_integer(name);
+}
+
+static const OsSelector *os_selector(Value name, Value names, const OsSelector *table,
+                                     size_t n) {
+  int key = os_configuration_key(name, names);
   for (size_t i = 0; i < n; i++) {
     if (key == table[i].key) {
       return table + i;
@@ -67,6 +71,12 @@ static Value os_descriptor(Value index, Value args) {
     zxv_append(fields, field);
   }
   Value op = zx(sig->name);
+  if (zx_equal(op, "confstr")) {
+    return os_confstr(os_configuration_key(zx_get(fields, 0), os_confstr_names));
+  }
+  if (zx_equal(op, "putenv") || zx_equal(op, "unsetenv")) {
+    return os_change_environment(op, fields);
+  }
   if (zx_equal(op, "sysconf")) {
     return os_system_limit(zx_get(fields, 0));
   }

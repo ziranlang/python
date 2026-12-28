@@ -62,7 +62,93 @@ static const OsSignature descriptor_signatures[] = {
     {"pathconf", 2, 2, 2, {"path", "name"}},
     {"fpathconf", 2, 2, 0, {NULL}},
     {"sysconf", 1, 1, 0, {NULL}},
+    {"confstr", 1, 1, 0, {NULL}},
+    {"ctermid", 0, 0, 0, {NULL}},
+    {"cpu_count", 0, 0, 0, {NULL}},
+    {"putenv", 2, 2, 0, {NULL}},
+    {"unsetenv", 1, 1, 0, {NULL}},
 };
+
+static Value os_confstr(int key) {
+  switch (key) {
+  case 0:
+    return zx("/bin:/usr/bin");
+  case 1:
+    return zx("POSIX_V6_LP64_OFF64");
+  case 2:
+    return zx("glibc 2.41");
+  case 3:
+    return zx("NPTL 2.41");
+  case 4:
+    return zx("XBS5_LP64_OFF64");
+  case 5:
+    return zx("POSIX_V7_LP64_OFF64");
+  case 1000:
+  case 1001:
+  case 1002:
+  case 1003:
+  case 1005:
+  case 1006:
+  case 1100:
+  case 1101:
+  case 1102:
+  case 1103:
+  case 1104:
+  case 1105:
+  case 1106:
+  case 1107:
+  case 1110:
+  case 1111:
+  case 1112:
+  case 1113:
+  case 1114:
+  case 1115:
+  case 1116:
+  case 1117:
+  case 1118:
+  case 1119:
+  case 1120:
+  case 1121:
+  case 1122:
+  case 1123:
+  case 1126:
+  case 1127:
+  case 1128:
+  case 1129:
+  case 1130:
+  case 1131:
+  case 1132:
+  case 1133:
+  case 1134:
+  case 1135:
+  case 1136:
+  case 1137:
+  case 1138:
+  case 1139:
+  case 1142:
+  case 1143:
+  case 1144:
+  case 1145:
+  case 1146:
+  case 1147:
+    return zx("");
+  case 1004:
+  case 1007:
+    return zx("-D_LARGEFILE64_SOURCE");
+  case 1108:
+  case 1109:
+  case 1124:
+  case 1125:
+  case 1140:
+  case 1141:
+    return zx("-m64");
+  case 1148:
+  case 1149:
+    return zx("POSIXLY_CORRECT=1");
+  default:
+    return os_raise_errno(EINVAL);
+  }
+}
 
 static const OsSelector confstr_names[] = {
     {"CS_GNU_LIBC_VERSION", 2, OS_NO_SELECTOR, 0},
@@ -390,15 +476,21 @@ static void zx_module_init(void) {
   zxv_export("pathconf", zxv_bind(os_descriptor, zx(54)));
   zxv_export("fpathconf", zxv_bind(os_descriptor, zx(55)));
   zxv_export("sysconf", zxv_bind(os_descriptor, zx(56)));
-  zxv_export(
-      "confstr_names",
-      os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names));
+  zxv_export("confstr", zxv_bind(os_descriptor, zx(57)));
+  zxv_export("ctermid", zxv_bind(os_descriptor, zx(58)));
+  zxv_export("cpu_count", zxv_bind(os_descriptor, zx(59)));
+  zxv_export("putenv", zxv_bind(os_descriptor, zx(60)));
+  zxv_export("unsetenv", zxv_bind(os_descriptor, zx(61)));
+  os_confstr_names =
+      os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
+  zxv_export("confstr_names", os_confstr_names);
   os_pathconf_names =
       os_config_names(pathconf_names, sizeof pathconf_names / sizeof *pathconf_names);
   zxv_export("pathconf_names", os_pathconf_names);
   os_sysconf_names =
       os_config_names(sysconf_names, sizeof sysconf_names / sizeof *sysconf_names);
   zxv_export("sysconf_names", os_sysconf_names);
+  os_environment_snapshot = zxv_new_map(zx_array());
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx(OS_DEFPATH));

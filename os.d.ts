@@ -176,6 +176,16 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function unsetenv(...args: any[]): any;
+
+export declare function putenv(...args: any[]): any;
+
+export declare function cpu_count(...args: any[]): any;
+
+export declare function ctermid(...args: any[]): any;
+
+export declare function confstr(...args: any[]): any;
+
 export declare function sysconf(...args: any[]): any;
 
 export declare function fpathconf(...args: any[]): any;

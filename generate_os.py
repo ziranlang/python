@@ -49,7 +49,7 @@ DESCRIPTORS = (
     'getxattr', 'setxattr', 'listxattr', 'removexattr', 'lockf',
     'timerfd_create', 'timerfd_settime_ns', 'timerfd_gettime_ns',
     'timerfd_gettime', 'timerfd_settime', 'memfd_create',
-    'pathconf', 'fpathconf', 'sysconf',
+    'pathconf', 'fpathconf', 'sysconf', 'confstr', 'ctermid', 'cpu_count', 'putenv', 'unsetenv',
 )
 
 
@@ -138,6 +138,51 @@ def linux_limits():
     return limits
 
 
+def configuration_strings():
+    # confstr describes the target compilation environment. Include the Linux
+    # numeric selectors that have no spelling in Python's public dictionary.
+    source = """#define _GNU_SOURCE
+#include <unistd.h>
+ZX_LIBC __GLIBC__ __GLIBC_MINOR__
+ZX_FLAGS __LP64_OFF64_CFLAGS __LP64_OFF64_LDFLAGS
+"""
+    headers = subprocess.check_output(['cc', '-E', '-P', '-x', 'c', '-'],
+                                      text=True, input=source)
+    version = '.'.join(re.search(r'^ZX_LIBC (\d+) (\d+)$', headers, re.M).groups())
+    cflags, ldflags = re.search(r'^ZX_FLAGS "([^"]*)" "([^"]*)"$', headers, re.M).groups()
+    # bits/confname.h defines consecutive groups with explicit starting values.
+    keys = {}
+    number = 0
+    for name, explicit in re.findall(r'^\s*_(CS_\w+)(?:\s*=\s*(\d+))?[,\s]*$', headers, re.M):
+        if explicit:
+            number = int(explicit)
+        keys[name] = number
+        number += 1
+    if len(keys) != 64 or not os.confstr_names.items() <= keys.items():
+        raise ValueError('Review the Linux confstr ABI')
+    strings = {'CS_PATH': os.defpath, 'CS_GNU_LIBC_VERSION': 'glibc ' + version,
+               'CS_GNU_LIBPTHREAD_VERSION': 'NPTL ' + version,
+               'CS_LFS64_CFLAGS': '-D_LARGEFILE64_SOURCE',
+               'CS_LFS64_LINTFLAGS': '-D_LARGEFILE64_SOURCE'}
+    for generation, spec in ((5, 'XBS5'), (6, 'POSIX_V6'), (7, 'POSIX_V7')):
+        model = spec + '_LP64_OFF64'
+        strings[f'CS_V{generation}_WIDTH_RESTRICTED_ENVS'] = model
+        strings[f'CS_{model}_CFLAGS'] = cflags
+        strings[f'CS_{model}_LDFLAGS'] = ldflags
+        if generation >= 6:
+            strings[f'CS_V{generation}_ENV'] = 'POSIXLY_CORRECT=1'
+    if not strings.keys() <= keys.keys():
+        raise ValueError('Missing Linux build environment names')
+    groups = {}
+    for name, key in keys.items():
+        groups.setdefault(strings.get(name, ''), []).append(key)
+    lines = ['static Value os_confstr(int key) {', '  switch (key) {']
+    for string, group in groups.items():
+        lines.extend(f'  case {key}:' for key in group)
+        lines.append(f'    return zx({json.dumps(string)});')
+    return lines + ['  default:', '    return os_raise_errno(EINVAL);', '  }', '}', '']
+
+
 def configuration_tables():
     # Translate Linux selector numbers to symbolic ZX libc selectors.
     limits = linux_limits()
@@ -173,7 +218,7 @@ def source():
              f'#define OS_PATHSEP {json.dumps(os.pathsep)}',
              '#include "os_directory.h"', '']
     lines += descriptor_signatures()
-    lines += configuration_tables() + ['#include "os_arguments.h"', '']
+    lines += configuration_strings() + configuration_tables() + ['#include "os_arguments.h"', '']
     for name in WAIT:
         result = 'int' if name in ('WEXITSTATUS', 'WSTOPSIG', 'WTERMSIG', 'waitstatus_to_exitcode') else '_Bool'
         lines.append(f'extern {result} {name}(int status);')
@@ -197,11 +242,9 @@ def source():
         lines.append(f'  zxv_export("{name}", zxv_bind(os_descriptor, zx({index})));')
     for name in CONFIGS:
         factory = f'os_config_names({name}, sizeof {name} / sizeof *{name})'
-        if name == 'confstr_names':
-            lines += ['  zxv_export(', f'      "{name}",', f'      {factory});']
-        else:
-            lines += [f'  os_{name} =', f'      {factory};',
-                      f'  zxv_export("{name}", os_{name});']
+        lines += [f'  os_{name} =', f'      {factory};',
+                  f'  zxv_export("{name}", os_{name});']
+    lines.append('  os_environment_snapshot = zxv_new_map(zx_array());')
     for name in PATH:
         value = getattr(os, name)
         expr = 'zx_null()' if value is None else f'zx({json.dumps(value)})'

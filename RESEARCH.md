@@ -484,3 +484,13 @@ The reference was CPython 3.13.5 `Lib/timeit.py`, SHA-256
 `481d0cb3de511eae0b5713dad18542b07eafd9c013bb7690f7497bad49923a71`.
 The substitution table uses existing character and dictionary operations.
 The module prints on first import. See `LICENSE-CPython.txt`.
+
+# Linux configuration strings and environment changes
+
+The shared ZX C headers `__environment.h`, `stdio.h` and `__sysconf.h` own
+image-local environment storage, terminal names and online CPU queries.
+The Python adapter handles path conversion and the mapping snapshot. I
+checked CPython 3.13.5's public `os` and `posix` interfaces (PSF License 2)
+and the x86-64 glibc `bits/confname.h` and `bits/environments.h` ABI definitions
+(LGPL 2.1 or later). The generator derives fixed target data from public
+headers without importing libc implementation code. See [OS.md](OS.md).

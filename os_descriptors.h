@@ -306,6 +306,25 @@ static Value os_path_limit(Value path, int fd, int key) {
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "cpu_count")) {
+    long count = sysconf(_SC_NPROCESSORS_ONLN);
+    return count > 0 ? zx(count) : zx_null();
+  }
+  if (zx_equal(op, "ctermid")) {
+    char name[L_ctermid];
+    char *path = ctermid(name);
+    return path && *path ? os_decode_path(path, strlen(path))
+                         : os_failure(errno, zx_null());
+  }
+  if (zx_equal(op, "putenv") || zx_equal(op, "unsetenv")) {
+    char *key = path_name(first);
+    char *value = zx_equal(op, "putenv") ? path_name(second) : NULL;
+    int result = value ? setenv(key, value, 1) : unsetenv(key);
+    int code = errno;
+    free(key);
+    free(value);
+    return result ? os_failure(code, zx_null()) : zx_null();
+  }
   if (zx_equal(op, "sysconf")) {
     int key = wait_integer(first);
     if (key == _SC_SIGQUEUE_MAX) {
