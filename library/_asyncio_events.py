@@ -1137,6 +1137,8 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
             if self._server is not None:
                 self._server._detach(self)
                 self._server = None
+            if self._empty_waiter is not None:
+                self._empty_waiter.set_exception(ConnectionError('Connection is closed by peer'))
 
     def _read_ready(self):
         if not self.is_reading():
@@ -1175,10 +1177,12 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
         reading = self.is_reading()
         self.pause_reading()
         self._empty_waiter = loop.create_future()
+        # CPython enters the transfer's cleanup scope only after the queue
+        # drains. Cancellation during the drain leaves the transport paused.
+        if not self._queue:
+            self._empty_waiter.set_result(None)
+        await self._empty_waiter
         try:
-            # Never let the descriptor transfer overtake buffered writes.
-            if self._queue:
-                await self._empty_waiter
             return await loop.sock_sendfile(self._io, file, offset, count, fallback=False)
         finally:
             self._empty_waiter = None
@@ -1219,6 +1223,8 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
                 break
             except OSError as error:
                 self._discard(error)
+                if self._empty_waiter is not None:
+                    self._empty_waiter.set_exception(error)
                 return
             self._size -= sent
             self._queue.popleft()
@@ -1228,7 +1234,7 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
         self._check_pressure()
         if not self._queue and not self._finished:
             self._loop.remove_writer(self._fd)
-            if self._empty_waiter is not None and not self._empty_waiter.done():
+            if self._empty_waiter is not None:
                 self._empty_waiter.set_result(None)
             if self._closing:
                 self._finish()
@@ -1252,8 +1258,6 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
                 self._finish()
 
     def _discard(self, error):
-        if self._empty_waiter is not None and not self._empty_waiter.done():
-            self._empty_waiter.set_exception(error or ConnectionError('Connection is closed by peer'))
         if self._queue:
             self._loop.remove_writer(self._fd)
             self._queue.clear()

@@ -543,9 +543,11 @@ an abstract Unix listener, wraps both a socket pair and an accepted socket,
 changes protocols and sends a file behind a full queue. The outer task loop
 owns the futures while the explicit selector is dispatched separately.
 Internet connections, TLS and transfers without a file descriptor remain
-unsupported. Cancelling while waiting for a queued write to drain releases
-the transfer and restores reading here. CPython 3.13.5 can leave writes
-blocked in this case, before it enters the descriptor transfer.
+unsupported. The transfer takes ownership only after the write queue drains.
+As in CPython 3.13.5, cancellation during this initial wait leaves reading
+paused and new writes blocked. Connection loss completes the drain waiter
+after closing the socket. If cancellation already completed that waiter,
+the selector reports `InvalidStateError` through its exception handler.
 
 # Unix stream servers
 
