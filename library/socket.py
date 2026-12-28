@@ -3,7 +3,7 @@
 import _socket
 import os as _os
 from _socket import (AF_INET, AF_UNIX, SOCK_STREAM, SOCK_DGRAM, SOCK_SEQPACKET,
-                     SOCK_NONBLOCK, SOCK_CLOEXEC, SOL_SOCKET, SO_REUSEADDR, SO_TYPE,
+                     SOCK_NONBLOCK, SOCK_CLOEXEC, SOL_SOCKET, SO_REUSEADDR, SO_TYPE, SO_REUSEPORT,
                      SO_ERROR, SO_BROADCAST, SO_KEEPALIVE, SO_ACCEPTCONN, SO_PROTOCOL,
                      SO_DOMAIN, SHUT_RD, SHUT_WR, SHUT_RDWR, MSG_PEEK, MSG_DONTWAIT,
                      MSG_WAITALL, MSG_NOSIGNAL, SocketType, close, dup, error, timeout)

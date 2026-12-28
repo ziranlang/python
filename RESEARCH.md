@@ -520,3 +520,14 @@ EOF and close callbacks on the existing selector. All data movement and
 readiness use ZX C99 pipe descriptors. The regression fills a named pipe until
 it would block and checks that pending writes retain their own bytes and drain
 before closing. Anonymous pipes still need C99 `fstat` metadata.
+
+# Datagram endpoints
+
+I checked CPython 3.13.5 `Lib/asyncio/base_events.py`, `selector_events.py`
+and `trsock.py` (PSF License Version 2). The adapter uses the same ZX C99 Unix
+sockets, selector callbacks and flow-control limits as the existing adapters.
+A transport retains packet boundaries and destination addresses while the
+socket would block. It exposes socket metadata without giving the protocol
+ownership of the descriptor. Coverage uses a supplied socket and a connected
+abstract Unix endpoint, fills the queue to its actual limit and checks both
+pending packets on close. IP address resolution remains unsupported.

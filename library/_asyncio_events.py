@@ -6,10 +6,12 @@ returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
 from asyncio import Future, SendfileNotAvailableError, ensure_future, get_running_loop as _task_loop
-from asyncio import ReadTransport, WriteTransport
+from asyncio import DatagramTransport, ReadTransport, WriteTransport
+from collections import deque
 from heapq import heappop, heappush
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
-from socket import SOCK_STREAM, socketpair
+from socket import (AF_UNIX, SOCK_DGRAM, SOCK_STREAM, SOL_SOCKET, SO_BROADCAST,
+                    SO_REUSEPORT, socket, socketpair)
 from time import monotonic
 import os
 import stat
@@ -41,6 +43,65 @@ class BaseEventLoop(AbstractEventLoop):
     def create_future(self):
         return Future(loop=self)
 
+    async def create_datagram_endpoint(self, protocol_factory, local_addr=None, remote_addr=None, *,
+                                       family=0, proto=0, flags=0, reuse_port=None,
+                                       allow_broadcast=None, sock=None):
+        supplied = sock is not None
+        if supplied:
+            if sock.type == SOCK_STREAM:
+                raise ValueError('A datagram socket was expected, got ' + repr(sock))
+            options = (('local_addr', local_addr), ('remote_addr', remote_addr),
+                       ('family', family), ('proto', proto), ('flags', flags),
+                       ('reuse_port', reuse_port), ('allow_broadcast', allow_broadcast))
+            problems = [key + '=' + str(value) for key, value in options if value]
+            if problems:
+                raise ValueError('socket modifier keyword arguments can not be used '
+                                 'when sock is specified. (' + ', '.join(problems) + ')')
+            sock.setblocking(False)
+            remote_addr = None
+        else:
+            if not (local_addr or remote_addr or family):
+                raise ValueError('unexpected address family')
+            for address in (local_addr, remote_addr):
+                if address is None:
+                    continue
+                if family == AF_UNIX:
+                    if not isinstance(address, str):
+                        raise TypeError('string is expected')
+                elif not isinstance(address, tuple) or len(address) != 2:
+                    raise TypeError('2-tuple is expected')
+            sock = socket(family, SOCK_DGRAM, proto)
+            try:
+                if reuse_port:
+                    # Linux exposes SO_REUSEPORT but Unix datagram sockets reject it.
+                    try:
+                        sock.setsockopt(SOL_SOCKET, SO_REUSEPORT, 1)
+                    except OSError:
+                        raise ValueError('reuse_port not supported by socket module, '
+                                         'SO_REUSEPORT defined but not implemented.')
+                if allow_broadcast:
+                    sock.setsockopt(SOL_SOCKET, SO_BROADCAST, 1)
+                sock.setblocking(False)
+                if local_addr:
+                    sock.bind(local_addr)
+                if remote_addr and not allow_broadcast:
+                    await self.sock_connect(sock, remote_addr)
+            except BaseException:
+                sock.close()
+                raise
+        try:
+            protocol = protocol_factory()
+            waiter = self.create_future()
+            transport = self._make_datagram_transport(sock, protocol, remote_addr, waiter)
+        except BaseException:
+            if not supplied:
+                sock.close()
+            raise
+        return await self._connected_transport(transport, protocol, waiter)
+
+    def _make_datagram_transport(self, sock, protocol, address=None, waiter=None, extra=None):
+        raise NotImplementedError()
+
     async def connect_read_pipe(self, protocol_factory, pipe):
         return await self._connect_pipe(protocol_factory, pipe, self._make_read_pipe_transport)
 
@@ -57,6 +118,9 @@ class BaseEventLoop(AbstractEventLoop):
         protocol = factory()
         waiter = self.create_future()
         transport = make_transport(pipe, protocol, waiter)
+        return await self._connected_transport(transport, protocol, waiter)
+
+    async def _connected_transport(self, transport, protocol, waiter):
         try:
             await waiter
         except BaseException:
@@ -273,6 +337,9 @@ class SelectorEventLoop(BaseEventLoop):
                 self._csock.close()
             self._selector.close()
             raise
+
+    def _make_datagram_transport(self, sock, protocol, address=None, waiter=None, extra=None):
+        return _Datagrams(self, sock, protocol, address, waiter, extra)
 
     def _make_read_pipe_transport(self, pipe, protocol, waiter=None, extra=None):
         return _ReadPipe(self, pipe, protocol, waiter, extra)
@@ -560,24 +627,18 @@ def set_event_loop(loop):
 Future._get_loop = get_event_loop
 
 
-class _Pipe:
-    def __init__(self, loop, pipe, protocol, waiter, extra):
-        fd = pipe.fileno()
-        mode = os.fstat(fd).st_mode
-        if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISCHR(mode)):
-            raise ValueError(self._invalid)
-        os.set_blocking(fd, False)
-        self._extra = {} if extra is None else extra
-        self._extra['pipe'] = pipe
+class _SelectorTransport:
+    def _start(self, loop, resource, protocol, waiter, watch=True):
         self._loop = loop
         self._protocol = protocol
-        self._fd = fd
+        self._io = resource
+        self._fd = resource.fileno()
         self._closing = False
         self._finished = False
         self._paused = False
         loop.call_soon(protocol.connection_made, self)
-        if not stat.S_ISCHR(mode) or isinstance(self, ReadTransport):
-            loop.call_soon(self._watch_pipe)
+        if watch:
+            loop.call_soon(self._watch_read)
         if waiter is not None:
             loop.call_soon(self._connected, waiter)
 
@@ -585,7 +646,7 @@ class _Pipe:
         if not waiter.cancelled():
             waiter.set_result(None)
 
-    def _watch_pipe(self):
+    def _watch_read(self):
         if not self._closing and not self._paused:
             self._loop.add_reader(self._fd, self._read_ready)
 
@@ -608,8 +669,21 @@ class _Pipe:
         try:
             self._protocol.connection_lost(error)
         finally:
-            self._extra['pipe'].close()
+            self._io.close()
             self._protocol = self._loop = None
+
+
+class _Pipe(_SelectorTransport):
+    def __init__(self, loop, pipe, protocol, waiter, extra):
+        fd = pipe.fileno()
+        mode = os.fstat(fd).st_mode
+        if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISCHR(mode)):
+            raise ValueError(self._invalid)
+        os.set_blocking(fd, False)
+        self._extra = {} if extra is None else extra
+        self._extra['pipe'] = pipe
+        watch = not stat.S_ISCHR(mode) or isinstance(self, ReadTransport)
+        self._start(loop, pipe, protocol, waiter, watch)
 
 
 class _ReadPipe(_Pipe, ReadTransport):
@@ -626,7 +700,7 @@ class _ReadPipe(_Pipe, ReadTransport):
     def resume_reading(self):
         if self._paused and not self._closing:
             self._paused = False
-            self._watch_pipe()
+            self._watch_read()
 
     def _read_ready(self):
         try:
@@ -646,17 +720,10 @@ class _ReadPipe(_Pipe, ReadTransport):
         self._finish()
 
 
-class _WritePipe(_Pipe, WriteTransport):
-    _invalid = 'Pipe transport is only for pipes, sockets and character devices'
-
-    def __init__(self, loop, pipe, protocol, waiter, extra):
-        super().__init__(loop, pipe, protocol, waiter, extra)
-        self._pending = bytearray()
+class _FlowControl:
+    def _init_limits(self):
         self._blocked = False
         self.set_write_buffer_limits()
-
-    def get_write_buffer_size(self):
-        return len(self._pending)
 
     def get_write_buffer_limits(self):
         return self._low, self._high
@@ -672,10 +739,10 @@ class _WritePipe(_Pipe, WriteTransport):
         self._check_pressure()
 
     def _check_pressure(self):
-        if not self._blocked and len(self._pending) > self._high:
+        if not self._blocked and self.get_write_buffer_size() > self._high:
             self._blocked = True
             method = 'pause_writing'
-        elif self._blocked and len(self._pending) <= self._low:
+        elif self._blocked and self.get_write_buffer_size() <= self._low:
             self._blocked = False
             method = 'resume_writing'
         else:
@@ -687,6 +754,18 @@ class _WritePipe(_Pipe, WriteTransport):
         except BaseException as error:
             self._loop.call_exception_handler({'message': 'protocol.' + method + '() failed',
                                                'exception': error, 'protocol': self._protocol, 'transport': self})
+
+
+class _WritePipe(_FlowControl, _Pipe, WriteTransport):
+    _invalid = 'Pipe transport is only for pipes, sockets and character devices'
+
+    def __init__(self, loop, pipe, protocol, waiter, extra):
+        super().__init__(loop, pipe, protocol, waiter, extra)
+        self._pending = bytearray()
+        self._init_limits()
+
+    def get_write_buffer_size(self):
+        return len(self._pending)
 
     def _read_ready(self):
         # A readable write end signals a closed peer.
@@ -747,3 +826,115 @@ class _WritePipe(_Pipe, WriteTransport):
 
     def abort(self):
         self._discard(None)
+
+
+class _TransportSocket:
+    """Keep socket ownership and nonblocking mode with the transport."""
+    def __init__(self, sock):
+        self.family, self.type, self.proto = sock.family, sock.type, sock.proto
+        self.fileno = sock.fileno
+        self.dup = sock.dup
+        self.get_inheritable = sock.get_inheritable
+        self.getsockname = sock.getsockname
+        self.getpeername = sock.getpeername
+        self.getsockopt = sock.getsockopt
+        self.setsockopt = sock.setsockopt
+        self.shutdown = sock.shutdown
+        self.gettimeout = sock.gettimeout
+
+    def setblocking(self, flag):
+        if flag:
+            raise ValueError('setblocking(): transport sockets cannot be blocking')
+
+    def settimeout(self, value):
+        if value != 0:
+            raise ValueError('settimeout(): only 0 timeout is allowed on transport sockets')
+
+
+class _Datagrams(_FlowControl, _SelectorTransport, DatagramTransport):
+    def __init__(self, loop, sock, protocol, address, waiter, extra):
+        self._extra = {} if extra is None else extra
+        self._extra['socket'] = _TransportSocket(sock)
+        self._extra['sockname'] = sock.getsockname()
+        try:
+            peer = sock.getpeername()
+        except OSError:
+            peer = None
+        self._extra['peername'] = peer
+        self._address = address
+        self._packets = deque()
+        self._size = 0
+        self._init_limits()
+        self._start(loop, sock, protocol, waiter)
+
+    def get_write_buffer_size(self):
+        return self._size
+
+    def _read_ready(self):
+        try:
+            data, peer = self._io.recvfrom(256 * 1024)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as error:
+            self._protocol.error_received(error)
+        else:
+            self._protocol.datagram_received(data, peer)
+
+    def _send(self, data, addr):
+        try:
+            if self._extra['peername']:
+                self._io.send(data)
+            else:
+                self._io.sendto(data, addr)
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError as error:
+            self._protocol.error_received(error)
+        return True
+
+    def sendto(self, data, addr=None):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError('data argument must be a bytes-like object, not ' + repr(type(data).__name__))
+        if self._address:
+            if addr is not None and addr != self._address:
+                raise ValueError('Invalid address: must be None or ' + str(self._address))
+            addr = self._address
+        if self._closing:
+            return
+        if not self._packets:
+            if self._send(data, addr):
+                return
+            self._loop.add_writer(self._fd, self._flush)
+        packet = bytes(data)
+        self._packets.append((packet, addr))
+        self._size += len(packet) + 8
+        self._check_pressure()
+
+    def _flush(self):
+        while self._packets:
+            data, addr = self._packets[0]
+            if not self._send(data, addr):
+                break
+            if self._finished:
+                return
+            self._packets.popleft()
+            self._size -= len(data) + 8
+        self._check_pressure()
+        if not self._packets:
+            self._loop.remove_writer(self._fd)
+            if self._closing:
+                self._finish()
+
+    def close(self):
+        if not self._closing:
+            self._closing = True
+            self._loop.remove_reader(self._fd)
+            if not self._packets:
+                self._finish()
+
+    def abort(self):
+        if self._packets:
+            self._loop.remove_writer(self._fd)
+            self._packets.clear()
+            self._size = 0
+        self._finish()
