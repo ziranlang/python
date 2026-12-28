@@ -632,4 +632,7 @@ network client yet.
 
 The same C99 literal formatter now quotes `OSError` filenames and regex
 captures, including non-UTF-8 byte sequences. It continues to use the
-Python printable-character table for Unicode strings.
+Python printable-character table for Unicode strings. The exception registry
+imports that table by its fixed sibling path. This keeps implicitly linked
+scripts eligible for image reuse without changing the compiler's checks for
+package resolution or changes to source files.

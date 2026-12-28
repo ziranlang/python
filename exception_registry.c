@@ -1,6 +1,6 @@
 /* CPython 3.13 exception families. Keep class identity stable within a ZX
    module, including the IOError and EnvironmentError aliases. */
-#include "py_text.h"
+#include "py_literal.h"
 #include <zx.h>
 
 /* Only the json module makes these errors. It brings the function for it, so that no
@@ -173,8 +173,11 @@ static Value system_error_text(Value error, Value args) {
   if (py_absent(file)) {
     return text;
   }
-  text = zx_join(text, ": ", py_literal_repr(file));
-  return py_absent(other) ? text : zx_join(text, " -> ", py_literal_repr(other));
+  /* Resolve the table locally so implicit exception support stays cacheable. */
+  Value printable = zxv_import("./printable.c", "printable");
+  text = zx_join(text, ": ", py_quote_literal(file, printable));
+  return py_absent(other) ? text
+                          : zx_join(text, " -> ", py_quote_literal(other, printable));
 }
 
 /* OSError(errno, text) makes the class that stands for the number, or NULL. */
