@@ -719,3 +719,20 @@ The raw stream delegates reads and writes to that provider, while `io` owns
 buffering and text conversion. A file keeps the original descriptor open
 after `socket.close()` until the last stream closes. This avoids introducing
 a second descriptor table or protocol-specific file readers.
+
+# Local mail protocols
+
+The installed CPython 3.13.5 `Lib/poplib.py`, `Lib/smtplib.py`,
+`Lib/email/_parseaddr.py` and `Lib/email/utils.py` supply the protocol and
+address handling under [the PSF license](LICENSE-CPython.txt). The address
+parser is by Ben Escoto. The `ip` module builds individual greeting packets.
+The Python clients need persistent streams, response codes, multiline
+framing, per-recipient errors and command auditing. They use the existing
+`socket` and `io` modules with C99 descriptor operations. Byte messages keep
+their line endings. Text messages use CRLF before dot quoting.
+
+The tests exercise SMTP, LMTP and POP3 through connected socket pairs. The
+C99 provider supports abstract Unix addresses, but it rejects filesystem
+socket paths with `ENOTSUP`. This prevents LMTP connections by pathname.
+Internet connections, DNS greeting lookup, timed connect, TLS and SMTP
+login remain unsupported. No test sends messages to an external service.
