@@ -219,6 +219,7 @@
     "library/_bz2.py",
     "library/_compressed_file.py",
     "library/_lzma.py",
+    "library/_shutil_archive.py",
     "library/bz2.py",
     "library/lzma.py",
     "library/_markupbase.py",

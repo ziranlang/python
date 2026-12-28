@@ -428,12 +428,12 @@ in `LICENSE-CPython.txt`. The case equivalence data includes the Unicode
 license from `ziran/text`. Static bindings replace module dictionary updates.
 The parser uses explicit slicing and iteration for ZX sequence objects.
 
-| File | Original SHA-256 |
-| --- | --- |
+| File            | Original SHA-256                                                   |
+| --------------- | ------------------------------------------------------------------ |
 | `_constants.py` | `1dbe236d34fa934e3e7172ba9d6b0dcfab338ecf7717f370f1fd4a9d24b2ecdb` |
-| `_parser.py` | `c7a6c80b3b448f50684c320265a7b5efb5d0b1daf0a36fb5dee8dd83628359d7` |
-| `_compiler.py` | `83537237a82294d084d40abaa42e86149be33eef338a5ef028a7fd2fad0dafd5` |
-| `_casefix.py` | `1b12d9136f23db6c3f6f26053fefc15ca964b886838c7b9c1fabf8d2efc1e5c8` |
+| `_parser.py`    | `c7a6c80b3b448f50684c320265a7b5efb5d0b1daf0a36fb5dee8dd83628359d7` |
+| `_compiler.py`  | `83537237a82294d084d40abaa42e86149be33eef338a5ef028a7fd2fad0dafd5` |
+| `_casefix.py`   | `1b12d9136f23db6c3f6f26053fefc15ca964b886838c7b9c1fabf8d2efc1e5c8` |
 
 # Python marshal data records
 
@@ -767,3 +767,16 @@ round trips, timeouts, rejected clients and failed handlers. Internet and
 filesystem addresses, per-connection timeouts, TCP options and concurrent
 serving with threads or processes are unsupported. `serve_forever` and its
 cross-thread `shutdown` handshake require thread synchronization.
+
+# shutil archive operations
+
+`library/_shutil_archive.py` adapts the archive half of CPython 3.13.5
+[Lib/shutil.py](https://github.com/python/cpython/blob/v3.13.5/Lib/shutil.py)
+under [the PSF license](LICENSE-CPython.txt). `make_archive`, `unpack_archive`
+and the format registry reuse the existing `tarfile` and `zipfile` modules and
+the shared C99 owner and group lookup in `builtin_io.c`; no codec is duplicated.
+The compiler shares one registry, the warnings filter and the audit hooks
+between `shutil` and ordinary imports, and `$bind` reports the callee and
+parameter name in keyword diagnostics. Explicit extraction filters and
+`TarFile.extraction_filter` stay authoritative. Custom archive commands,
+external compression binaries and Windows-only attributes remain unsupported.
