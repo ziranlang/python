@@ -334,3 +334,29 @@ SHA-256 `60b6c83581093029312efb6670b11c540090b3f78bcf72264467b494f02f21a5`,
 PSF License Version 2 in `LICENSE-CPython.txt`). Its RFC 3454 tables require
 Unicode 3.2.0 and B.3 exceptions. The newer IDNA mapping in `python-urllib`
 has different assignment and case mapping rules.
+
+# Configuration files and interactive output
+
+The adapters below use CPython 3.13.5 library sources under the PSF License
+Version 2 in `LICENSE-CPython.txt`. The C99 stream and descriptor adapters
+already provide file input, terminal detection and environment lookup. No
+extra host calls are needed for an explicit configuration file or notice.
+
+- `Lib/netrc.py` by Eric S. Raymond, SHA-256
+  `229da6d0cbe6a10295be6c64ac3806420ea018124c09e4887410548fc2fc8b5d`.
+  The lexer handles quoted tokens, backslash escapes, comments and raw
+  macro lines with their own terminator. The adapter reads explicit UTF-8
+  files. It rejects an omitted filename before opening any file because
+  ownership checks for the implicit home file require the effective host
+  identity. Locale-dependent decoding is outside this adapter.
+- `Lib/_colorize.py`, SHA-256
+  `83d39ba60fb9844f2de83a6e19237bb127549809e67bf8752fa67c0ddd227b2a`.
+  The POSIX adapter reads the ZX process environment and checks the stream
+  descriptor. CPython command-line isolation flags and the Windows console
+  mode query are unavailable in this environment.
+- `Lib/_sitebuiltins.py`, SHA-256
+  `b9388bc1d6d12ed6be12da420ab1feca40f99c0e33ec315d92b1e01cb69b25bc`.
+  The printer reads and caches text, paginates it and prompts for input.
+  `Quitter` closes standard input before raising `SystemExit`. The help
+  object depends on `pydoc` and is not included. These objects do not
+  register interactive builtins in a compiled application.
