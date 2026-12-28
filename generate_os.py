@@ -56,6 +56,7 @@ DESCRIPTORS = (
     'getgid', 'getegid', 'getresgid', 'getgroups', 'getpriority', 'getloadavg',
     'sched_getscheduler', 'sched_getaffinity', 'sched_rr_get_interval', 'sched_yield',
     'openpty', 'posix_openpt', 'grantpt', 'unlockpt', 'ptsname', 'ttyname', 'tcgetpgrp',
+    'chown', 'lchown', 'fchown',
 )
 
 

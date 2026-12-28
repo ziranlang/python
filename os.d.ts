@@ -179,6 +179,12 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function fchown(...args: any[]): any;
+
+export declare function lchown(...args: any[]): any;
+
+export declare function chown(...args: any[]): any;
+
 export declare function tcgetpgrp(...args: any[]): any;
 
 export declare function ttyname(...args: any[]): any;

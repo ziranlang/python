@@ -102,6 +102,26 @@ static Value os_descriptor(Value index, Value args) {
                     sizeof pathconf_names / sizeof *pathconf_names);
     zx_set(fields, 1, entry ? entry->selector : OS_NO_SELECTOR);
   }
+  if (zx_equal(op, "chown") || zx_equal(op, "lchown")) {
+    Value path = zx_get(fields, 0);
+    int link = zx_equal(op, "lchown");
+    if (!link && (py_is_real(path) || zx_equal(zxv_typeof(path), "bigint") ||
+                  (!py_absent(path) && !py_absent(zx_get(path, "__index__"))))) {
+      zx_set(fields, 0, wait_integer(path));
+    } else {
+      if (!zxv_is_string(path) && !py_is_bytes(path) &&
+          (py_absent(path) || py_absent(zx_get(path, "__fspath__")))) {
+        py_throw_val(
+            "TypeError",
+            zx_join(
+                op,
+                link ? ": path should be string, bytes or os.PathLike, not "
+                     : ": path should be string, bytes, os.PathLike or integer, not ",
+                py_type_name(path)));
+      }
+      zx_set(fields, 0, os_filename(path));
+    }
+  }
   if (zx_equal(op, "getxattr") || zx_equal(op, "setxattr") ||
       zx_equal(op, "listxattr") || zx_equal(op, "removexattr")) {
     Value path = zx_get(fields, 0);

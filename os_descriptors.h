@@ -362,9 +362,76 @@ static Value os_path_limit(Value path, int fd, int key) {
   return zx(result);
 }
 
+/* CPython first converts through signed long, then checks for narrowing to
+ * Linux's 32-bit uid_t/gid_t. Both -1 and UINT32_MAX mean unchanged. */
+static uint32_t os_owner_id(Value value, const char *name) {
+  if (!py_absent(value) &&
+      zx_equal(zxv_typeof(zx_get(value, "__index__")), "function")) {
+    value = zx_method(value, "__index__");
+    if ((!py_is_real(value) || py_is_float(value)) &&
+        !zx_equal(zxv_typeof(value), "bigint")) {
+      py_throw_val("TypeError", zx_join("__index__ returned non-int (type ",
+                                        py_type_name(value), ")"));
+    }
+  }
+  double number;
+  if (zx_equal(zxv_typeof(value), "bigint")) {
+    Value integer = zxv_builtin(114);
+    Value limit = zxv_integer_shift_left(zx_call(integer, 1), zx_call(integer, 63));
+    if (!zxv_integer_less(value, limit)) {
+      py_throw_val("OverflowError", zx_join(name, " is greater than maximum"));
+    }
+    number = zx_number(zxv_digits(value, 10));
+  } else {
+    if (!py_is_real(value) || py_is_float(value)) {
+      py_throw_val("TypeError",
+                   zx_join(name, " should be integer, not ", py_type_name(value)));
+    }
+    number = zx_number(value);
+  }
+  if (number < -1 || number > 4294967295.0) {
+    py_throw_val("OverflowError", zx_join(name, " is less than minimum"));
+  }
+  return number == -1 ? UINT32_MAX : (uint32_t)number;
+}
+
+static Value os_change_owner(Value op, Value args) {
+  Value source = zx_get(args, 0);
+  uid_t owner = os_owner_id(zx_get(args, 1), "uid");
+  gid_t group = os_owner_id(zx_get(args, 2), "gid");
+  if (zx_equal(op, "fchown")) {
+    return os_checked(fchown(wait_integer(source), owner, group), 0);
+  }
+  Value dir = zx_get(args, 3), follow = zx_get(args, 4);
+  int dirfd = py_absent(dir) ? AT_FDCWD : wait_integer(dir);
+  int link = zx_equal(op, "lchown") ||
+             (!zx_equal(follow, zx_undefined()) && !py_truth(follow));
+  if (zxv_is_number(source)) {
+    if (dirfd != AT_FDCWD) {
+      py_throw("ValueError", "chown: can't specify both dir_fd and fd");
+    }
+    if (link) {
+      py_throw("ValueError", "chown: cannot use fd and follow_symlinks together");
+    }
+    int fd = wait_integer(source);
+    if (fd < 0) {
+      return os_failure(EFAULT, source);
+    }
+    return fchown(fd, owner, group) < 0 ? os_failure(errno, source) : zx_null();
+  }
+  char *path = path_name(source);
+  int result = fchownat(dirfd, path, owner, group, link ? AT_SYMLINK_NOFOLLOW : 0);
+  int code = errno;
+  free(path);
+  return result < 0 ? os_failure(code, source) : zx_null();
+}
+
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "chown") || zx_equal(op, "lchown") || zx_equal(op, "fchown")) {
+    return os_change_owner(op, args);
+  }
   if (zx_equal(op, "prlimit")) {
     return os_prlimit(first, second, third);
   }

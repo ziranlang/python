@@ -94,6 +94,9 @@ static const OsSignature descriptor_signatures[] = {
     {"ptsname", 1, 1, 0, {NULL}},
     {"ttyname", 1, 1, 0, {NULL}},
     {"tcgetpgrp", 1, 1, 0, {NULL}},
+    {"chown", 3, 3, 5, {"path", "uid", "gid", "dir_fd", "follow_symlinks"}},
+    {"lchown", 3, 3, 3, {"path", "uid", "gid"}},
+    {"fchown", 3, 3, 3, {"fd", "uid", "gid"}},
 };
 
 static Value os_confstr(int key) {
@@ -553,6 +556,9 @@ static void zx_module_init(void) {
   zxv_export("ptsname", zxv_bind(os_descriptor, zx(86)));
   zxv_export("ttyname", zxv_bind(os_descriptor, zx(87)));
   zxv_export("tcgetpgrp", zxv_bind(os_descriptor, zx(88)));
+  zxv_export("chown", zxv_bind(os_descriptor, zx(89)));
+  zxv_export("lchown", zxv_bind(os_descriptor, zx(90)));
+  zxv_export("fchown", zxv_bind(os_descriptor, zx(91)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);
