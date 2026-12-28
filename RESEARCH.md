@@ -709,3 +709,13 @@ paths and name resolution through the linked `importlib` module. Extension
 suffixes follow the CPython 3.13 Linux x86-64 reference. Discovery does not
 load shared libraries or execute unlinked source files. The path finders
 cover directories and ZIP archives. Custom import hooks are unsupported.
+
+# Files backed by sockets
+
+`library/socket.py` adapts `SocketIO`, descriptor ownership and `makefile`
+from CPython 3.13.5 `Lib/socket.py` under [the PSF license](LICENSE-CPython.txt).
+`_socket` already transfers bytes through the C99 host descriptor provider.
+The raw stream delegates reads and writes to that provider, while `io` owns
+buffering and text conversion. A file keeps the original descriptor open
+after `socket.close()` until the last stream closes. This avoids introducing
+a second descriptor table or protocol-specific file readers.
