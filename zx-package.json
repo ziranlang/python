@@ -189,6 +189,8 @@
     "library/http/__init__.py",
     "library/_compression.py",
     "library/_markupbase.py",
+    "library/_pylong.py",
+    "library/_suggestions.py",
     "library/inspect.py",
     "library/fcntl.py",
     "library/opcode.py",

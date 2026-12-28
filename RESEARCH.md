@@ -234,3 +234,20 @@ under PSF License Version 2 (`LICENSE-CPython.txt`). Entity and notation
 scanners share the handling of external identifiers. The comparison covers
 partial input at each character boundary, declaration and comment callbacks,
 internal subsets, marked sections, and positions after malformed input.
+
+# Long integer conversions and name suggestions
+
+`library/_pylong.py` follows CPython 3.13.5 `Lib/_pylong.py` for its six
+module functions. ZX already implements arbitrary precision integer arithmetic,
+including signed floor division and remainders. The adapter uses those operations
+and the existing decimal constructor. Balanced decimal blocks keep each call to
+`int` or `str` below the interpreter's conversion limit. It does not require
+CPython's private integer representation or an external arithmetic library.
+
+`library/_suggestions.py` implements the name matching policy from CPython
+3.13.5 [suggestions.c](https://github.com/python/cpython/blob/v3.13.5/Python/suggestions.c)
+and its [module interface](https://github.com/python/cpython/blob/v3.13.5/Modules/_suggestions.c).
+It uses the existing UTF-8 encoder and applies CPython's byte limits, edit costs
+and tie order to a single row of up to 41 integers. CPython's extension uses its
+own string and list layout. Both adapters use PSF License Version 2 references
+(`LICENSE-CPython.txt`).
