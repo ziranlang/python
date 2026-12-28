@@ -604,3 +604,15 @@ master descriptors before calling `grantpt`. Constants come from the same
 reference as `os`. The mode transformations adapt Steen Lumholt's CPython
 3.13.5 `Lib/tty.py` under `LICENSE-CPython.txt`. No process fork, child
 session management or terminal emulation is provided by this adapter.
+
+# URL requests and responses
+
+The Python package exposes the existing `python-urllib` C99 parser through
+`urllib.parse`. Request preparation, stream wrappers, exception behavior and
+local handlers adapt CPython 3.13.5 `Lib/urllib` under `LICENSE-CPython.txt`.
+They reuse Python's byte streams, Base64 decoding, MIME lookup, UTC formatting
+and descriptor operations. Files remain in the image filesystem. No additional
+host I/O is needed for data URLs. The local handlers expose the MIME fields
+they produce. They do not implement a general email parser. Network handlers,
+TLS contexts, automatic proxy discovery and redirects remain open. The shared
+HTTP transport used by `requests` has different response and error semantics.
