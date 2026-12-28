@@ -492,11 +492,16 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "getgroups")) {
     return os_groups();
   }
-  if (zx_equal(op, "getpriority")) {
+  if (zx_equal(op, "setpriority")) {
     int which = wait_integer(first), who = wait_integer(second);
-    /* A nice value of -1 can be a successful result. */
+    return os_checked(setpriority(which, (id_t)who, wait_integer(third)), 0);
+  }
+  if (zx_equal(op, "getpriority") || zx_equal(op, "nice")) {
+    int increment = zx_equal(op, "nice");
+    int value = wait_integer(first), who = increment ? 0 : wait_integer(second);
+    /* Both queries and increments can successfully return -1. */
     errno = 0;
-    int priority = getpriority(which, (id_t)who);
+    int priority = increment ? nice(value) : getpriority(value, (id_t)who);
     return priority == -1 && errno ? os_failure(errno, zx_null()) : zx(priority);
   }
   if (zx_equal(op, "getloadavg")) {

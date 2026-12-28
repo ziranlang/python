@@ -58,7 +58,7 @@ DESCRIPTORS = (
     'openpty', 'posix_openpt', 'grantpt', 'unlockpt', 'ptsname', 'ttyname', 'tcgetpgrp',
     'chown', 'lchown', 'fchown', 'get_terminal_size',
     'sched_getparam', 'sched_setparam', 'sched_setscheduler', 'sched_setaffinity',
-    'statvfs', 'fstatvfs',
+    'statvfs', 'fstatvfs', 'nice', 'setpriority',
 )
 
 

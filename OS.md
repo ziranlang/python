@@ -74,5 +74,7 @@ interface. User and group queries read the real, effective and saved IDs
 in one operation so provider failures remain distinguishable from unsigned
 values. Supplementary groups retain the kernel's order. The scheduling
 queries, `sched_yield`, `getpriority` and `getloadavg` share the live C99
-process providers. They neither change priorities nor set affinity. These
-Linux queries require a host process and are unavailable in the browser.
+process providers. `nice` adjusts the calling process's priority and
+`setpriority` applies an absolute priority to the selected target. A return
+value of -1 from `nice` or `getpriority` signals failure only when the host
+sets an error. These Linux operations are unavailable in the browser.
