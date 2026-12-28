@@ -161,6 +161,15 @@ await the coroutine methods and verify subclass dispatch for combined writes,
 server shutdown and scheduling. These base classes do not supply concrete
 network transports, child processes or platform event loop backends.
 
+The selector socket operations follow CPython 3.13.5 `Lib/asyncio/selector_events.py`
+and `Modules/socketmodule.c` (PSF License Version 2, `LICENSE-CPython.txt`).
+They reuse the C99 descriptor table in `os_descriptors.h`, the existing
+selector and the Python buffer protocol. The CPython extension depends on
+its interpreter and native descriptors, so no second socket stack is linked.
+The Python adapter checks the destination before reading, retains the byte
+offset across short writes and removes only its own readiness callback when
+a wait ends. The tests use local socket pairs with nonblocking descriptors.
+
 # Command interpreters
 
 `library/cmd.py` adapts the dispatch rules in CPython 3.13.5 `Lib/cmd.py`

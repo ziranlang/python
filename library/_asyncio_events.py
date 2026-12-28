@@ -274,6 +274,73 @@ class SelectorEventLoop(BaseEventLoop):
             self._selector.modify(fd, key.events | event, handles)
             if prior is not None:
                 prior.cancel()
+        return handle
+
+    def _check_socket(self, sock):
+        if self._debug and sock.gettimeout() != 0:
+            raise ValueError('the socket must be non-blocking')
+
+    async def _wait_socket(self, sock, event, attempt):
+        fd = sock.fileno()
+        future = self.create_future()
+
+        def ready():
+            if future.done():
+                return
+            try:
+                attempt(future)
+            except (BlockingIOError, InterruptedError):
+                return
+            except (SystemExit, KeyboardInterrupt):
+                raise
+            except BaseException as error:
+                future.set_exception(error)
+
+        handle = self._watch(fd, event, ready, ())
+        try:
+            return await future
+        finally:
+            # A replacement registration cancels its predecessor. Its waiter
+            # must not unregister the new owner of this file descriptor.
+            if not handle.cancelled():
+                self._remove(fd, event)
+
+    async def _receive(self, sock, read, arg):
+        self._check_socket(sock)
+        try:
+            return read(arg)
+        except (BlockingIOError, InterruptedError):
+            pass
+
+        def receive(future):
+            future.set_result(read(arg))
+
+        return await self._wait_socket(sock, EVENT_READ, receive)
+
+    async def sock_recv(self, sock, n):
+        return await self._receive(sock, sock.recv, n)
+
+    async def sock_recv_into(self, sock, buf):
+        return await self._receive(sock, sock.recv_into, buf)
+
+    async def sock_sendall(self, sock, data):
+        self._check_socket(sock)
+        try:
+            sent = sock.send(data)
+        except (BlockingIOError, InterruptedError):
+            sent = 0
+        with memoryview(data) as source, source.cast('B') as view:
+            if sent == len(view):
+                return
+
+            def send(future):
+                nonlocal sent
+                with view[sent:] as remaining:
+                    sent += sock.send(remaining)
+                if sent == len(view):
+                    future.set_result(None)
+
+            await self._wait_socket(sock, EVENT_WRITE, send)
 
     def _remove(self, fd, event):
         if self.is_closed():

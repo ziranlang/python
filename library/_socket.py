@@ -1,5 +1,6 @@
 """Socket operations on the shared C99 descriptor table."""
 
+import operator as _operator
 import os as _os
 
 error = OSError
@@ -94,6 +95,30 @@ class socket:
         if bufsize == 0:
             return b''
         return _os._recv(self._fd, bufsize, flags)
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        # Validate the destination before removing data from the socket queue.
+        try:
+            view = memoryview(buffer)
+        except TypeError:
+            view = None
+        if view is None or view.readonly or not view.c_contiguous:
+            if view is not None:
+                view.release()
+            raise TypeError('recv_into() argument 1 must be read-write bytes-like object, not '
+                            + type(buffer).__name__)
+        with view, view.cast('B') as dest:
+            nbytes = _operator.index(nbytes)
+            flags = _operator.index(flags)
+            if nbytes < 0:
+                raise ValueError('negative buffersize in recv_into')
+            if nbytes > len(dest):
+                raise ValueError('buffer too small for requested bytes')
+            if not len(dest):
+                return 0
+            data = _os._recv(self._fd, nbytes or len(dest), flags)
+            dest[:len(data)] = data
+            return len(data)
 
     def send(self, data, flags=0, /):
         return _os._send(self._fd, data, flags)
