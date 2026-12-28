@@ -176,6 +176,12 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function sysconf(...args: any[]): any;
+
+export declare function fpathconf(...args: any[]): any;
+
+export declare function pathconf(...args: any[]): any;
+
 export declare function memfd_create(...args: any[]): any;
 
 export declare function timerfd_settime(...args: any[]): any;

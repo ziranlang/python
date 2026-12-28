@@ -5,6 +5,7 @@
 #include "os_encoding.h"
 #include "py_equal.h"
 #include <sched.h>
+#include <unistd.h>
 
 /* Use the same file table as open() and pathlib. Only the Python boundary
  * distinguishes byte paths from text paths and resolves __fspath__. */
@@ -13,6 +14,8 @@
 typedef struct {
   const char *name;
   int key;
+  int selector;
+  long limit;
 } OsSelector;
 
 static Value os_config_names(const OsSelector *entries, size_t count) {

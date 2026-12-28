@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import platform
 import posix
+import re
+import subprocess
 import sys
 
 
@@ -47,6 +49,7 @@ DESCRIPTORS = (
     'getxattr', 'setxattr', 'listxattr', 'removexattr', 'lockf',
     'timerfd_create', 'timerfd_settime_ns', 'timerfd_gettime_ns',
     'timerfd_gettime', 'timerfd_settime', 'memfd_create',
+    'pathconf', 'fpathconf', 'sysconf',
 )
 
 
@@ -92,14 +95,66 @@ def posix_source():
     return '\n'.join(lines + [')', ''])
 
 
+def linux_limits():
+    # Read the fixed Linux ABI from headers. Never freeze live sysconf readings
+    # (including CPU counts, memory or resource limits) into the image.
+    macros = {key: key for key in (
+        'AIO_PRIO_DELTA_MAX CHARCLASS_NAME_MAX COLL_WEIGHTS_MAX DELAYTIMER_MAX '
+        'MB_LEN_MAX MQ_PRIO_MAX NL_ARGMAX NL_LANGMAX NL_MSGMAX NL_NMAX NL_SETMAX '
+        'NL_TEXTMAX NZERO RE_DUP_MAX SEM_VALUE_MAX').split()}
+    for key in ('ASYNCHRONOUS_IO JOB_CONTROL MESSAGE_PASSING PRIORITIZED_IO '
+                'SHARED_MEMORY_OBJECTS SSIZE_MAX THREAD_PRIO_INHERIT '
+                'THREAD_PRIO_PROTECT').split():
+        macros[key] = '_POSIX_' + key
+    for key in ('C_DEV C_VERSION LOCALEDEF SW_DEV').split():
+        macros['2_' + key] = '_POSIX2_' + key
+    for key in ('XOPEN_LEGACY XOPEN_XCU_VERSION XOPEN_XPG2 XOPEN_XPG3 XOPEN_XPG4 '
+                'XBS5_LP64_OFF64 XBS5_LPBIG_OFFBIG').split():
+        macros[key] = '_' + key
+    macros.update(ATEXIT_MAX='INT_MAX', PASS_MAX='BUFSIZ', STREAM_MAX='FOPEN_MAX',
+                  THREAD_KEYS_MAX='PTHREAD_KEYS_MAX')
+    headers = ('unistd.h', 'limits.h', 'stdio.h', 'pthread.h', 'aio.h')
+    source = ['#define _GNU_SOURCE'] + [f'#include <{h}>' for h in headers]
+    source.extend(f'ZX_LIMIT {macro}' for macro in macros.values())
+    output = subprocess.check_output(['cc', '-E', '-P', '-x', 'c', '-'],
+                                     text=True, input='\n'.join(source) + '\n')
+    values = re.findall(r'^ZX_LIMIT (.*)$', output, re.MULTILINE)
+    limits = {'SC_' + key: str(int(value.strip('()').rstrip('L'), 0))
+              for key, value in zip(macros, values, strict=True)}
+    # Integer widths follow the image. sysconf returns a signed long.
+    for key in ('CHAR_BIT CHAR_MAX CHAR_MIN SCHAR_MAX SCHAR_MIN UCHAR_MAX SHRT_MAX '
+                'SHRT_MIN USHRT_MAX INT_MAX INT_MIN UINT_MAX').split():
+        limits['SC_' + key] = key
+    limits.update(SC_LONG_BIT='sizeof(long) * CHAR_BIT', SC_WORD_BIT='sizeof(int) * CHAR_BIT',
+                  SC_ULONG_MAX='(long)ULONG_MAX')
+    # Indeterminate POSIX limits and absent option groups return -1 without errno.
+    for key in ('AIO_LISTIO_MAX AIO_MAX MQ_OPEN_MAX PII PII_INTERNET PII_INTERNET_DGRAM '
+                'PII_INTERNET_STREAM PII_OSI PII_OSI_CLTS PII_OSI_COTS PII_OSI_M '
+                'PII_SOCKET PII_XTI POLL SELECT SEM_NSEMS_MAX TIMER_MAX TZNAME_MAX '
+                'T_IOV_MAX XBS5_ILP32_OFF32 XBS5_ILP32_OFFBIG').split():
+        limits['SC_' + key] = '-1'
+    if not limits.keys() <= os.sysconf_names.keys():
+        raise ValueError('Unexpected Linux sysconf selectors')
+    return limits
+
+
 def configuration_tables():
-    # Numeric selectors belong to the pinned Python ABI. The ZX libc may
-    # use a different numbering scheme for the same symbolic names.
+    # Translate Linux selector numbers to symbolic ZX libc selectors.
+    limits = linux_limits()
     lines = []
     for table in CONFIGS:
         lines.append(f'static const OsSelector {table}[] = {{')
         for name, value in getattr(os, table).items():
-            lines.append(f'    {{{json.dumps(name)}, {value}}},')
+            native = '_' + name
+            if name in limits:
+                native = 'OS_FIXED_LIMIT'
+            elif name == 'PC_SOCK_MAXBUF':
+                native = 'OS_SOCKET_LIMIT'
+            elif name == 'SC_MINSIGSTKSZ':
+                native = 'OS_SIGNAL_STACK'
+            elif table == 'confstr_names' or name == 'SC_EQUIV_CLASS_MAX':
+                native = 'OS_NO_SELECTOR'
+            lines.append(f'    {{{json.dumps(name)}, {value}, {native}, {limits.get(name, 0)}}},')
         lines += ['};', '']
     return lines
 
@@ -117,8 +172,8 @@ def source():
              f'#define OS_DEFPATH {json.dumps(os.defpath)}',
              f'#define OS_PATHSEP {json.dumps(os.pathsep)}',
              '#include "os_directory.h"', '']
-    lines += descriptor_signatures() + ['#include "os_arguments.h"', '']
-    lines += configuration_tables()
+    lines += descriptor_signatures()
+    lines += configuration_tables() + ['#include "os_arguments.h"', '']
     for name in WAIT:
         result = 'int' if name in ('WEXITSTATUS', 'WSTOPSIG', 'WTERMSIG', 'waitstatus_to_exitcode') else '_Bool'
         lines.append(f'extern {result} {name}(int status);')
@@ -141,8 +196,12 @@ def source():
     for index, name in enumerate(DESCRIPTORS):
         lines.append(f'  zxv_export("{name}", zxv_bind(os_descriptor, zx({index})));')
     for name in CONFIGS:
-        lines += ['  zxv_export(', f'      "{name}",',
-                  f'      os_config_names({name}, sizeof {name} / sizeof *{name}));']
+        factory = f'os_config_names({name}, sizeof {name} / sizeof *{name})'
+        if name == 'confstr_names':
+            lines += ['  zxv_export(', f'      "{name}",', f'      {factory});']
+        else:
+            lines += [f'  os_{name} =', f'      {factory};',
+                      f'  zxv_export("{name}", os_{name});']
     for name in PATH:
         value = getattr(os, name)
         expr = 'zx_null()' if value is None else f'zx({json.dumps(value)})'

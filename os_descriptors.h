@@ -6,6 +6,7 @@
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -243,9 +244,97 @@ static Value os_unsigned_value(uint64_t number) {
 #include "os_timer.h"
 #include "os_select.h"
 
+/* Linux resolves fixed limits without looking up a nonempty path or an
+ * open descriptor. Other selectors need the actual object in the image.
+ * A -1 result is indeterminate unless the query also sets errno. */
+static long os_config_limit(const char *name, int fd, int key) {
+  if (name && !*name) {
+    return __c_path_error(ENOENT);
+  }
+  switch (key) {
+  case OS_NO_SELECTOR:
+    return __c_path_error(EINVAL);
+  case OS_SOCKET_LIMIT:
+    return -1;
+  case _PC_MAX_CANON:
+  case _PC_MAX_INPUT:
+  case _PC_NO_TRUNC:
+  case _PC_PATH_MAX:
+  case _PC_PIPE_BUF:
+  case _PC_PRIO_IO:
+  case _PC_REC_INCR_XFER_SIZE:
+  case _PC_REC_MAX_XFER_SIZE:
+  case _PC_SYMLINK_MAX:
+  case _PC_SYNC_IO:
+  case _PC_VDISABLE:
+    return __c_path_limit(key, 0);
+  case _PC_ASYNC_IO:
+    if (name) {
+      __c_file *file = __c_find_path(name, 1);
+      return file && S_ISREG(file->mode) ? 1 : -1;
+    } else {
+      struct __c_description *d = __c_get_fd(fd);
+      return d && d->file && S_ISREG(d->file->mode) ? 1 : -1;
+    }
+  case _PC_FILESIZEBITS:
+    if (!name) {
+      struct __c_description *d = __c_get_fd(fd);
+      if (!d) {
+        return -1;
+      }
+      if (d->endpoint) {
+        return 32;
+      }
+    }
+    break;
+  }
+  return name ? pathconf(name, key) : fpathconf(fd, key);
+}
+
+static Value os_path_limit(Value path, int fd, int key) {
+  char *name = py_absent(path) ? NULL : path_name(path);
+  errno = 0;
+  long result = os_config_limit(name, fd, key);
+  int code = errno;
+  free(name);
+  if (result == -1 && code) {
+    return os_failure(code, code == EINVAL ? zx_null() : path);
+  }
+  return zx(result);
+}
+
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "sysconf")) {
+    int key = wait_integer(first);
+    if (key == _SC_SIGQUEUE_MAX) {
+      struct rlimit limit;
+      if (getrlimit(RLIMIT_SIGPENDING, &limit) < 0) {
+        return os_failure(errno, zx_null());
+      }
+      return limit.rlim_cur == RLIM_INFINITY ? zx(-1)
+                                             : os_unsigned_value(limit.rlim_cur);
+    }
+    if (key == _SC_AVPHYS_PAGES) {
+      /* Linux counts free pages here, excluding buffer cache pages. */
+      struct sysinfo info;
+      long size = sysconf(_SC_PAGESIZE);
+      if (size <= 0 || sysinfo(&info) < 0) {
+        return os_failure(errno, zx_null());
+      }
+      return os_unsigned_value((uint64_t)info.freeram * info.mem_unit / size);
+    }
+    errno = 0;
+    long result = sysconf(key);
+    if (result == -1 && errno) {
+      return os_failure(errno, zx_null());
+    }
+    return result < 0 ? zx(result) : os_unsigned_value((uint64_t)result);
+  }
+  if (zx_equal(op, "pathconf") && !zxv_is_number(first)) {
+    return os_path_limit(first, -1, wait_integer(second));
+  }
   if (zx_equal(op, "epoll_create")) {
     return os_checked(epoll_create1(EPOLL_CLOEXEC), 1);
   }
@@ -297,7 +386,8 @@ static Value os_fd_call(Value op, Value args) {
   }
   int sync = zx_equal(op, "fsync") || zx_equal(op, "fdatasync");
   int control = zx_equal(op, "fcntl") || zx_equal(op, "flock");
-  if ((sync || control) && !py_is_real(first) &&
+  int limit = zx_equal(op, "fpathconf") || zx_equal(op, "pathconf");
+  if ((sync || control || limit) && !py_is_real(first) &&
       !zx_equal(zxv_typeof(first), "bigint")) {
     if (py_absent(first) || py_absent(zx_get(first, "fileno"))) {
       py_throw("TypeError", "argument must be an int, or have a fileno() method.");
@@ -423,11 +513,14 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "ftruncate")) {
     return os_checked(ftruncate(fd, integer_arg(second)), 0);
   }
-  if (sync || control) {
+  if (sync || control || limit) {
     if (fd < 0) {
       py_throw_val("ValueError",
                    zx_join("file descriptor cannot be a negative integer (",
                            py_digits(fd), ")"));
+    }
+    if (limit) {
+      return os_path_limit(zx_null(), fd, wait_integer(second));
     }
     if (zx_equal(op, "flock")) {
       return os_checked(flock(fd, wait_integer(second)), 0);

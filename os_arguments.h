@@ -4,6 +4,45 @@ static Value os_file_control(Value op, Value args) {
   return zx_call(OS_FS, "descriptor", op, args);
 }
 
+/* os and posix share the same dictionaries. CPython resolves a symbolic
+ * key in the live dictionary, then uses the resulting Linux ABI number. */
+static Value os_pathconf_names, os_sysconf_names;
+
+static const OsSelector *os_selector(Value name, Value names, const OsSelector *table,
+                                     size_t n) {
+  if (zxv_is_string(name)) {
+    name = zx_method(names, "get", name);
+    if (zx_equal(name, zx_undefined())) {
+      py_throw("ValueError", "unrecognized configuration name");
+    }
+  }
+  if ((!py_is_real(name) || py_is_float(name)) &&
+      !zx_equal(zxv_typeof(name), "bigint")) {
+    py_throw("TypeError", "configuration names must be strings or integers");
+  }
+  int key = wait_integer(name);
+  for (size_t i = 0; i < n; i++) {
+    if (key == table[i].key) {
+      return table + i;
+    }
+  }
+  return NULL;
+}
+
+static Value os_system_limit(Value name) {
+  const OsSelector *entry = os_selector(name, os_sysconf_names, sysconf_names,
+                                        sizeof sysconf_names / sizeof *sysconf_names);
+  if (entry && entry->selector == OS_FIXED_LIMIT) {
+    return zx(entry->limit);
+  }
+  if (entry && entry->selector == OS_SIGNAL_STACK) {
+    py_throw("NotImplementedError",
+             "SC_MINSIGSTKSZ requires the host signal frame size");
+  }
+  return zx_call(OS_FS, "descriptor", "sysconf",
+                 zx_list(entry ? entry->selector : OS_NO_SELECTOR));
+}
+
 /* Normalize calls using the generated CPython positional and keyword rules. */
 static Value os_descriptor(Value index, Value args) {
   const OsSignature *sig =
@@ -28,6 +67,30 @@ static Value os_descriptor(Value index, Value args) {
     zxv_append(fields, field);
   }
   Value op = zx(sig->name);
+  if (zx_equal(op, "sysconf")) {
+    return os_system_limit(zx_get(fields, 0));
+  }
+  if (zx_equal(op, "pathconf") || zx_equal(op, "fpathconf")) {
+    Value path = zx_get(fields, 0);
+    if (zx_equal(op, "pathconf")) {
+      if (py_is_real(path) || zx_equal(zxv_typeof(path), "bigint") ||
+          (!py_absent(path) && !py_absent(zx_get(path, "__index__")))) {
+        zx_set(fields, 0, wait_integer(path));
+      } else {
+        if (!zxv_is_string(path) && !py_is_bytes(path) &&
+            (py_absent(path) || py_absent(zx_get(path, "__fspath__")))) {
+          py_throw_val("TypeError", zx_join("pathconf: path should be string, bytes, "
+                                            "os.PathLike or integer, not ",
+                                            py_type_name(path)));
+        }
+        zx_set(fields, 0, os_filename(path));
+      }
+    }
+    const OsSelector *entry =
+        os_selector(zx_get(fields, 1), os_pathconf_names, pathconf_names,
+                    sizeof pathconf_names / sizeof *pathconf_names);
+    zx_set(fields, 1, entry ? entry->selector : OS_NO_SELECTOR);
+  }
   if (zx_equal(op, "getxattr") || zx_equal(op, "setxattr") ||
       zx_equal(op, "listxattr") || zx_equal(op, "removexattr")) {
     Value path = zx_get(fields, 0);

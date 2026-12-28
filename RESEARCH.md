@@ -132,6 +132,15 @@ relative open, resizing and descriptor errors. The virtual table has a finite
 slot limit. A blocking wait requiring another concurrent guest cannot complete
 in the single-threaded provider. `fstat` requires a file-backed description.
 
+`os_path_limits.py` checks all 20 names on regular files, directories, pipes,
+missing paths and closed descriptors. `os_system_limits.py` compares the 123
+fixed names by string and number, including invalid and indeterminate limits.
+The Linux build uses `unistd.h`, `limits.h`, `stdio.h`, `pthread.h` and `aio.h`
+for ABI constants. The other 12 selectors depend on live host information.
+Linux reports available pages from free memory excluding buffers, and the
+queued signal limit comes from `getrlimit(RLIMIT_SIGPENDING)`. See `OS.md`
+for host restrictions.
+
 `os_linux.h` handles Linux device encoding, host entropy and timestamps.
 The reference includes component sentinels, invalid flags, negative fractional
 seconds and signed nanosecond pairs. `stat` and `utime` resolve relative paths

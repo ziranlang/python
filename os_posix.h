@@ -4,6 +4,12 @@
 #include "py_common.h"
 #include <zx.h>
 
+/* Negative codes never overlap the C library's configuration selectors. */
+#define OS_NO_SELECTOR (-1)
+#define OS_SOCKET_LIMIT (-2)
+#define OS_FIXED_LIMIT (-3)
+#define OS_SIGNAL_STACK (-4)
+
 static Value os_argument(Value name, const char *parameter, Value args) {
   Value kw;
   size_t n = py_split_args(args, &kw);
