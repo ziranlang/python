@@ -170,8 +170,13 @@ def _pack_tar(name, base, *, codec, dry_run, logger, owner, group, root_dir=None
 
     if not dry_run:
         source = base if root_dir is None else os.path.join(root_dir, base)
-        with tarfile.open(path, 'w:' + codec) as archive:
+        # TarFile.__exit__ skips finalization on error. Like CPython's shutil,
+        # finish the archive even if adding a member fails.
+        archive = tarfile.open(path, 'w:' + codec)
+        try:
             archive.add(source, arcname=base, filter=set_owner)
+        finally:
+            archive.close()
     return path if root_dir is None else os.path.abspath(path)
 
 
