@@ -1,3 +1,16 @@
+# Compressed files
+
+The `bz2` and `lzma` adapters use `ziran/python-compression` for byte streams.
+Both file classes share `_compressed_file`, `_compression.DecompressReader`
+and `io` for seeking, text conversion and file ownership. The adapter design
+and file interfaces follow [CPython 3.13.5 bz2](https://github.com/python/cpython/blob/v3.13.5/Lib/bz2.py)
+and [lzma](https://github.com/python/cpython/blob/v3.13.5/Lib/lzma.py), under
+the [Python Software Foundation license](LICENSE-CPython.txt). The codecs and
+checksum checks live in `ziran/zip`. CPython 3.13.5 on Linux supplies the
+stream, memory-limit and error comparisons. XZ writes independent blocks,
+while raw and legacy writes buffer payloads until flush. Incremental LZMA
+reads retain and decode the current member prefix as more data arrives.
+
 # BLAKE2 objects
 
 `blake2.c` adapts the shared portable `ziran/crypto` BLAKE2 core. Buffer and
