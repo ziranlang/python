@@ -422,3 +422,48 @@ coverage program uses a CPython 3.13.5 `cProfile.Profile.runcall` recording
 of a recursive function called from a generator. It keeps the same timings
 across targets. Reading these statistics does not implement the profiler
 or imply that ZX can collect the same execution events.
+
+# Python platform records, callable timers and import output
+
+The platform adapter uses the shared C99 file, codec and regex modules. It
+scans explicit files as Latin-1 so that every byte has one character offset.
+Python version queries use the runtime version. The OS release parser reads
+ZX filesystem data. A ZX program has no implicit access to the host's
+interpreter executable or its `/etc` directory. The Linux comparison supplied
+`/usr/bin/true` and `/etc/os-release` through stdin and checked the results
+against direct CPython calls.
+
+`library/platform.py` adapts CPython 3.13.5 `Lib/platform.py`, SHA-256
+`ca4f6e60e0d6cf7680eb6f35c6f762aa40eaea3f723624edf4807bac8992ac33`.
+The original license and attribution follow.
+
+    Copyright (c) 1999-2000, Marc-Andre Lemburg; mailto:mal@lemburg.com
+    Copyright (c) 2000-2010, eGenix.com Software GmbH; mailto:info@egenix.com
+
+    Permission to use, copy, modify, and distribute this software and its
+    documentation for any purpose and without fee or royalty is hereby granted,
+    provided that the above copyright notice appear in all copies and that
+    both that copyright notice and this permission notice appear in
+    supporting documentation or portions thereof, including modifications,
+    that you make.
+
+    EGENIX.COM SOFTWARE GMBH DISCLAIMS ALL WARRANTIES WITH REGARD TO
+    THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+    FITNESS, IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL,
+    INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING
+    FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+    NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION
+    WITH THE USE OR PERFORMANCE OF THIS SOFTWARE !
+
+The callable `timeit` implementation uses `time.perf_counter` from the
+existing time provider. It runs setup outside the interval, repeats the
+callable and supports custom clocks and automatic loop selection. ZX has
+no Python bytecode evaluator or CPython cyclic garbage collector to toggle.
+Timing source strings other than the empty statement and `pass` is unsupported.
+The reference was CPython 3.13.5 `Lib/timeit.py`, SHA-256
+`5b435689a08f8319ea4109f3f76b530a2d24c4b2a378943cfc72d123cb481b8d`.
+
+`library/this.py` adapts CPython 3.13.5 `Lib/this.py` by Tim Peters, SHA-256
+`481d0cb3de511eae0b5713dad18542b07eafd9c013bb7690f7497bad49923a71`.
+The substitution table uses existing character and dictionary operations.
+The module prints on first import. See `LICENSE-CPython.txt`.
