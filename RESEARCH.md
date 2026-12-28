@@ -560,3 +560,13 @@ shutdown, cancellation and socket views that reflect descriptor closure.
 Abstract names require no filesystem cleanup. Filesystem listeners, TCP and
 TLS remain unsupported. The compiler still needs to expose `asyncio.Server`
 for direct lookup by name. Tests use the concrete server returned by the loop.
+
+# Linux process information
+
+I compared the CPython 3.13.5 Linux `os` and `posix` signatures and results
+(PSF License Version 2) with the existing ZX C99 `unistd.h`, `sched.h`,
+`sys/resource.h` and `stdlib.h` operations. Those already use the Linux
+identity, scheduler, resource and machine providers. The adapter handles
+Python arguments, return types and exceptions. ID triples and supplementary
+groups preserve their order. CPU numbers refer to the calling process's
+allowed mask, which can be sparse and differ from the online processor count.

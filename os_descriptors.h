@@ -363,6 +363,60 @@ static Value os_path_limit(Value path, int fd, int key) {
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "getpid")) {
+    return os_checked(getpid(), 1);
+  }
+  if (zx_equal(op, "getppid")) {
+    return os_checked(getppid(), 1);
+  }
+  if (zx_equal(op, "getpgrp")) {
+    return os_checked(getpgrp(), 1);
+  }
+  if (zx_equal(op, "getpgid")) {
+    return os_checked(getpgid(wait_integer(first)), 1);
+  }
+  if (zx_equal(op, "getsid")) {
+    return os_checked(getsid(wait_integer(first)), 1);
+  }
+  if (zx_equal(op, "getuid") || zx_equal(op, "geteuid") || zx_equal(op, "getresuid")) {
+    return os_identity(op, 1);
+  }
+  if (zx_equal(op, "getgid") || zx_equal(op, "getegid") || zx_equal(op, "getresgid")) {
+    return os_identity(op, 0);
+  }
+  if (zx_equal(op, "getgroups")) {
+    return os_groups();
+  }
+  if (zx_equal(op, "getpriority")) {
+    int which = wait_integer(first), who = wait_integer(second);
+    /* A nice value of -1 can be a successful result. */
+    errno = 0;
+    int priority = getpriority(which, (id_t)who);
+    return priority == -1 && errno ? os_failure(errno, zx_null()) : zx(priority);
+  }
+  if (zx_equal(op, "getloadavg")) {
+    double samples[3];
+    if (getloadavg(samples, 3) != 3) {
+      py_throw("OSError", "Load averages are unobtainable");
+    }
+    return zx_list(samples[0], samples[1], samples[2]);
+  }
+  if (zx_equal(op, "sched_getscheduler")) {
+    return os_checked(sched_getscheduler(wait_integer(first)), 1);
+  }
+  if (zx_equal(op, "sched_getaffinity")) {
+    return os_affinity(wait_integer(first));
+  }
+  if (zx_equal(op, "sched_rr_get_interval")) {
+    struct timespec interval;
+    if (sched_rr_get_interval(wait_integer(first), &interval) < 0) {
+      return os_failure(errno, zx_null());
+    }
+    return zx(interval.tv_sec + interval.tv_nsec / 1e9);
+  }
+  if (zx_equal(op, "sched_yield")) {
+    return os_checked(sched_yield(), 0);
+  }
   if (zx_equal(op, "cpu_count")) {
     long count = sysconf(_SC_NPROCESSORS_ONLN);
     return count > 0 ? zx(count) : zx_null();

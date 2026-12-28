@@ -59,3 +59,11 @@ The host process stays unchanged. Enumeration and mutation through
 its creation mask and directory descriptors. `fstat` follows a named FIFO's
 open endpoint even after unlinking it. The C99 layer reports `ENOTSUP` for
 anonymous pipe metadata and creation of special device nodes.
+
+Process, session and group identifiers come from the C99 `<unistd.h>`
+interface. User and group queries read the real, effective and saved IDs
+in one operation so provider failures remain distinguishable from unsigned
+values. Supplementary groups retain the kernel's order. The scheduling
+queries, `sched_yield`, `getpriority` and `getloadavg` share the live C99
+process providers. They neither change priorities nor set affinity. These
+Linux queries require a host process and are unavailable in the browser.

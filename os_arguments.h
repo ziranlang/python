@@ -119,6 +119,15 @@ static Value os_descriptor(Value index, Value args) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
   }
   Value result = zx_call(OS_FS, "descriptor", sig->name, fields);
+  if (zx_equal(op, "sched_rr_get_interval")) {
+    return py_float(index, zx_number(result));
+  }
+  if (zx_equal(op, "getloadavg")) {
+    for (int i = 0; i < 3; i++) {
+      zx_set(result, i, py_float(index, zx_number(zx_get(result, i))));
+    }
+    return py_tuple_from_array(result);
+  }
   if (zx_equal(op, "timerfd_gettime") || zx_equal(op, "timerfd_settime")) {
     return py_tuple_from_array(zx_list(py_float(index, zx_number(zx_get(result, 0))),
                                        py_float(index, zx_number(zx_get(result, 1)))));
@@ -134,7 +143,8 @@ static Value os_numeric(Value unused, Value args) {
   for (size_t i = 0; i < sizeof descriptor_signatures / sizeof *descriptor_signatures;
        i++) {
     const char *name = descriptor_signatures[i].name;
-    if (!strcmp(name, "timerfd_gettime") || !strcmp(name, "timerfd_settime")) {
+    if (!strcmp(name, "timerfd_gettime") || !strcmp(name, "timerfd_settime") ||
+        !strcmp(name, "sched_rr_get_interval") || !strcmp(name, "getloadavg")) {
       Value context = py_numeric_context(zx_get(args, 0), zx(i));
       zx_set(result, name, zxv_bind(os_descriptor, context));
     }

@@ -51,6 +51,9 @@ DESCRIPTORS = (
     'timerfd_gettime', 'timerfd_settime', 'memfd_create',
     'pathconf', 'fpathconf', 'sysconf', 'confstr', 'ctermid', 'cpu_count', 'putenv', 'unsetenv',
     'mkfifo', 'mknod',
+    'getpid', 'getppid', 'getpgid', 'getpgrp', 'getsid', 'getuid', 'geteuid', 'getresuid',
+    'getgid', 'getegid', 'getresgid', 'getgroups', 'getpriority', 'getloadavg',
+    'sched_getscheduler', 'sched_getaffinity', 'sched_rr_get_interval', 'sched_yield',
 )
 
 

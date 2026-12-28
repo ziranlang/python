@@ -176,6 +176,42 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function sched_yield(...args: any[]): any;
+
+export declare function sched_rr_get_interval(...args: any[]): any;
+
+export declare function sched_getaffinity(...args: any[]): any;
+
+export declare function sched_getscheduler(...args: any[]): any;
+
+export declare function getloadavg(...args: any[]): any;
+
+export declare function getpriority(...args: any[]): any;
+
+export declare function getgroups(...args: any[]): any;
+
+export declare function getresgid(...args: any[]): any;
+
+export declare function getegid(...args: any[]): any;
+
+export declare function getgid(...args: any[]): any;
+
+export declare function getresuid(...args: any[]): any;
+
+export declare function geteuid(...args: any[]): any;
+
+export declare function getuid(...args: any[]): any;
+
+export declare function getsid(...args: any[]): any;
+
+export declare function getpgrp(...args: any[]): any;
+
+export declare function getpgid(...args: any[]): any;
+
+export declare function getppid(...args: any[]): any;
+
+export declare function getpid(...args: any[]): any;
+
 export declare function mknod(...args: any[]): any;
 
 export declare function mkfifo(...args: any[]): any;

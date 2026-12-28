@@ -69,6 +69,24 @@ static const OsSignature descriptor_signatures[] = {
     {"unsetenv", 1, 1, 0, {NULL}},
     {"mkfifo", 1, 2, 3, {"path", "mode", "dir_fd"}},
     {"mknod", 1, 3, 4, {"path", "mode", "device", "dir_fd"}},
+    {"getpid", 0, 0, 0, {NULL}},
+    {"getppid", 0, 0, 0, {NULL}},
+    {"getpgid", 1, 1, 1, {"pid"}},
+    {"getpgrp", 0, 0, 0, {NULL}},
+    {"getsid", 1, 1, 0, {NULL}},
+    {"getuid", 0, 0, 0, {NULL}},
+    {"geteuid", 0, 0, 0, {NULL}},
+    {"getresuid", 0, 0, 0, {NULL}},
+    {"getgid", 0, 0, 0, {NULL}},
+    {"getegid", 0, 0, 0, {NULL}},
+    {"getresgid", 0, 0, 0, {NULL}},
+    {"getgroups", 0, 0, 0, {NULL}},
+    {"getpriority", 2, 2, 2, {"which", "who"}},
+    {"getloadavg", 0, 0, 0, {NULL}},
+    {"sched_getscheduler", 1, 1, 0, {NULL}},
+    {"sched_getaffinity", 1, 1, 0, {NULL}},
+    {"sched_rr_get_interval", 1, 1, 0, {NULL}},
+    {"sched_yield", 0, 0, 0, {NULL}},
 };
 
 static Value os_confstr(int key) {
@@ -493,6 +511,24 @@ static void zx_module_init(void) {
   zxv_export("unsetenv", zxv_bind(os_descriptor, zx(61)));
   zxv_export("mkfifo", zxv_bind(os_descriptor, zx(62)));
   zxv_export("mknod", zxv_bind(os_descriptor, zx(63)));
+  zxv_export("getpid", zxv_bind(os_descriptor, zx(64)));
+  zxv_export("getppid", zxv_bind(os_descriptor, zx(65)));
+  zxv_export("getpgid", zxv_bind(os_descriptor, zx(66)));
+  zxv_export("getpgrp", zxv_bind(os_descriptor, zx(67)));
+  zxv_export("getsid", zxv_bind(os_descriptor, zx(68)));
+  zxv_export("getuid", zxv_bind(os_descriptor, zx(69)));
+  zxv_export("geteuid", zxv_bind(os_descriptor, zx(70)));
+  zxv_export("getresuid", zxv_bind(os_descriptor, zx(71)));
+  zxv_export("getgid", zxv_bind(os_descriptor, zx(72)));
+  zxv_export("getegid", zxv_bind(os_descriptor, zx(73)));
+  zxv_export("getresgid", zxv_bind(os_descriptor, zx(74)));
+  zxv_export("getgroups", zxv_bind(os_descriptor, zx(75)));
+  zxv_export("getpriority", zxv_bind(os_descriptor, zx(76)));
+  zxv_export("getloadavg", zxv_bind(os_descriptor, zx(77)));
+  zxv_export("sched_getscheduler", zxv_bind(os_descriptor, zx(78)));
+  zxv_export("sched_getaffinity", zxv_bind(os_descriptor, zx(79)));
+  zxv_export("sched_rr_get_interval", zxv_bind(os_descriptor, zx(80)));
+  zxv_export("sched_yield", zxv_bind(os_descriptor, zx(81)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);

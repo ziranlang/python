@@ -1,6 +1,74 @@
 #ifndef ZIRAN_PY_OS_LINUX_H
 #define ZIRAN_PY_OS_LINUX_H
 
+#include <sched.h>
+
+/* Read all three IDs together. This also preserves the provider's error
+ * status, which a bare unsigned uid_t or gid_t cannot represent. */
+static Value os_identity(Value op, int user) {
+  unsigned real, effective, saved;
+  int rc = user ? getresuid(&real, &effective, &saved)
+                : getresgid(&real, &effective, &saved);
+  if (rc < 0) {
+    return os_failure(errno, zx_null());
+  }
+  if (zx_equal(op, "getresuid") || zx_equal(op, "getresgid")) {
+    return py_tuple_from_array(zx_list(real, effective, saved));
+  }
+  return zx(zx_equal(op, "geteuid") || zx_equal(op, "getegid") ? effective : real);
+}
+
+static Value os_groups(void) {
+  int count = getgroups(0, NULL);
+  if (count < 0) {
+    return os_failure(errno, zx_null());
+  }
+  Value result = zx_array();
+  if (!count) {
+    return result;
+  }
+  gid_t *groups = malloc((size_t)count * sizeof *groups);
+  if (!groups) {
+    py_throw("MemoryError", "");
+  }
+  int n = getgroups(count, groups);
+  int code = errno;
+  for (int i = 0; i < n; i++) {
+    zxv_append(result, zx(groups[i]));
+  }
+  free(groups);
+  return n < 0 ? os_failure(code, zx_null()) : result;
+}
+
+/* Linux rejects a mask smaller than the kernel's CPU set. Grow the buffer
+ * in that case, retaining sparse CPU numbers even above CPU_SETSIZE. */
+static Value os_affinity(pid_t pid) {
+  size_t cpus = CPU_SETSIZE;
+  for (;;) {
+    size_t size = CPU_ALLOC_SIZE(cpus);
+    cpu_set_t *mask = CPU_ALLOC(cpus);
+    if (!mask) {
+      py_throw("MemoryError", "");
+    }
+    if (sched_getaffinity(pid, size, mask) == 0) {
+      Value numbers = zx_array();
+      for (size_t i = 0; i < cpus; i++) {
+        if (CPU_ISSET_S(i, size, mask)) {
+          zxv_append(numbers, zx(i));
+        }
+      }
+      CPU_FREE(mask);
+      return zxv_new_set(numbers);
+    }
+    int code = errno;
+    CPU_FREE(mask);
+    if (code != EINVAL || cpus > INT32_MAX / 2) {
+      return os_failure(code, zx_null());
+    }
+    cpus *= 2;
+  }
+}
+
 /* Linux dev_t splits major after 12 bits and minor after 8 bits. Python
  * maps the all-ones sentinel back to -1 for each component. */
 static uint32_t os_component(Value value) {
