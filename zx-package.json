@@ -83,6 +83,10 @@
       "source": "string_methods.c",
       "kind": "library"
     },
+    "special_math": {
+      "source": "special_math.c",
+      "kind": "library"
+    },
     "floats": {
       "source": "floats.c",
       "kind": "library"
