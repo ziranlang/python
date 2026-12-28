@@ -360,3 +360,28 @@ extra host calls are needed for an explicit configuration file or notice.
   `Quitter` closes standard input before raising `SystemExit`. The help
   object depends on `pydoc` and is not included. These objects do not
   register interactive builtins in a compiled application.
+
+# Python regular expression syntax and instruction lists
+
+`ziran/text` already compiles and executes regular expressions in C99 for
+`ziran/python-re`. Its instructions, group table and optimization choices
+differ from the Python 3.13 inspection APIs. The Python adapters expose the
+Python syntax tree, width calculations, replacement templates, opcode tables,
+case maps, instruction generation and disassembly. Character operations use
+the existing Python string case tables. Text pattern execution stays in
+`python-re`. The adapter does not execute arbitrary SRE instruction streams,
+compile edited trees, implement `_sre.template` or create byte match objects.
+Named Unicode escapes require the unavailable `unicodedata.lookup` table.
+
+Adapted from the following CPython 3.13.5 `Lib/re` sources. The original
+Secret Labs AB and CNRI notices are retained, with the PSF and CNRI licenses
+in `LICENSE-CPython.txt`. The case equivalence data includes the Unicode
+license from `ziran/text`. Static bindings replace module dictionary updates.
+The parser uses explicit slicing and iteration for ZX sequence objects.
+
+| File | Original SHA-256 |
+| --- | --- |
+| `_constants.py` | `1dbe236d34fa934e3e7172ba9d6b0dcfab338ecf7717f370f1fd4a9d24b2ecdb` |
+| `_parser.py` | `c7a6c80b3b448f50684c320265a7b5efb5d0b1daf0a36fb5dee8dd83628359d7` |
+| `_compiler.py` | `83537237a82294d084d40abaa42e86149be33eef338a5ef028a7fd2fad0dafd5` |
+| `_casefix.py` | `1b12d9136f23db6c3f6f26053fefc15ca964b886838c7b9c1fabf8d2efc1e5c8` |
