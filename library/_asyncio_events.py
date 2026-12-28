@@ -62,7 +62,7 @@ class BaseEventLoop(AbstractEventLoop):
 
     async def _server(self, sock, factory, backlog, start):
         sock.setblocking(False)
-        server = Server(self, sock, factory, backlog)
+        server = Server(self, [sock], factory, None, backlog, None)
         if start:
             await server.start_serving()
         return server
@@ -431,8 +431,8 @@ class SelectorEventLoop(BaseEventLoop):
             sock.close()
             raise
 
-    def _start_serving(self, server):
-        self.add_reader(server._socket.fileno(), server._accept)
+    def _start_serving(self, server, sock):
+        self.add_reader(sock.fileno(), server._accept, sock)
 
     def _stop_serving(self, sock):
         self.remove_reader(sock.fileno())
@@ -989,10 +989,12 @@ def _check_server_options(ssl, handshake, shutdown):
 
 
 class Server(AbstractServer):
-    def __init__(self, loop, sock, factory, backlog):
+    def __init__(self, loop, sockets, protocol_factory, ssl_context, backlog,
+                 ssl_handshake_timeout, ssl_shutdown_timeout=None):
+        _check_server_options(ssl_context, ssl_handshake_timeout, ssl_shutdown_timeout)
         self._loop = loop
-        self._socket = sock
-        self._factory = factory
+        self._sockets = sockets
+        self._factory = protocol_factory
         self._backlog = backlog
         self._serving = False
         self._forever = None
@@ -1007,17 +1009,18 @@ class Server(AbstractServer):
 
     @property
     def sockets(self):
-        if self._socket is None:
+        if self._sockets is None:
             return ()
-        return (_TransportSocket(self._socket),)
+        return tuple(_TransportSocket(sock) for sock in self._sockets)
 
     def _start(self):
-        if self._socket is None:
+        if self._sockets is None:
             raise RuntimeError('server is closed')
         if not self._serving:
-            self._socket.listen(self._backlog)
-            self._loop._start_serving(self)
             self._serving = True
+            for sock in self._sockets:
+                sock.listen(self._backlog)
+                self._loop._start_serving(self, sock)
 
     async def start_serving(self):
         self._start()
@@ -1037,13 +1040,13 @@ class Server(AbstractServer):
         finally:
             self._forever = None
 
-    def _accept(self):
+    def _accept(self, sock):
         # Bound one readiness callback so other ready descriptors get a turn.
         for _ in range(self._backlog):
             if not self._serving:
                 return
             try:
-                client, address = self._socket.accept()
+                client, address = sock.accept()
             except (BlockingIOError, InterruptedError, ConnectionAbortedError):
                 return
             try:
@@ -1057,10 +1060,12 @@ class Server(AbstractServer):
                 raise
 
     def close(self):
-        if self._socket is None:
+        if self._sockets is None:
             return
-        self._loop._stop_serving(self._socket)
-        self._socket = None
+        sockets = self._sockets
+        self._sockets = None
+        for sock in sockets:
+            self._loop._stop_serving(sock)
         self._serving = False
         if self._forever is not None and not self._forever.done():
             self._forever.cancel()
@@ -1079,14 +1084,14 @@ class Server(AbstractServer):
         self._wake_closed()
 
     def _wake_closed(self):
-        if self._socket is None and not self._clients:
+        if self._sockets is None and not self._clients:
             for waiter in self._waiters:
                 if not waiter.done():
                     waiter.set_result(None)
             self._waiters.clear()
 
     async def wait_closed(self):
-        if self._socket is not None or self._clients:
+        if self._sockets is not None or self._clients:
             waiter = self._loop.create_future()
             self._waiters.append(waiter)
             try:
