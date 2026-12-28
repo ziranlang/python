@@ -16,6 +16,15 @@ class socket(_socket.socket):
     def __exit__(self, *args):
         self.close()
 
+    def accept(self):
+        fd, address = self._accept()
+        try:
+            child = socket(self.family, self.type, self.proto, fileno=fd)
+        except BaseException:
+            close(fd)
+            raise
+        return child, address
+
     def get_inheritable(self):
         return _os.get_inheritable(self.fileno())
 

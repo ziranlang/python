@@ -328,23 +328,47 @@ class SelectorEventLoop(BaseEventLoop):
             if not handle.cancelled():
                 self._remove(fd, event)
 
-    async def _receive(self, sock, read, arg):
+    async def _socket_io(self, sock, event, operation, *args):
         self._check_socket(sock)
         try:
-            return read(arg)
+            return operation(*args)
         except (BlockingIOError, InterruptedError):
             pass
 
-        def receive(future):
-            future.set_result(read(arg))
+        def retry(future):
+            future.set_result(operation(*args))
 
-        return await self._wait_socket(sock, EVENT_READ, receive)
+        return await self._wait_socket(sock, event, retry)
 
     async def sock_recv(self, sock, n):
-        return await self._receive(sock, sock.recv, n)
+        return await self._socket_io(sock, EVENT_READ, sock.recv, n)
 
     async def sock_recv_into(self, sock, buf):
-        return await self._receive(sock, sock.recv_into, buf)
+        return await self._socket_io(sock, EVENT_READ, sock.recv_into, buf)
+
+    async def sock_recvfrom(self, sock, bufsize):
+        return await self._socket_io(sock, EVENT_READ, sock.recvfrom, bufsize)
+
+    async def sock_recvfrom_into(self, sock, buf, nbytes=0):
+        self._check_socket(sock)
+        return await self._socket_io(sock, EVENT_READ, sock.recvfrom_into, buf, nbytes or len(buf))
+
+    async def sock_sendto(self, sock, data, address):
+        return await self._socket_io(sock, EVENT_WRITE, sock.sendto, data, address)
+
+    async def sock_accept(self, sock):
+        child, peer = await self._socket_io(sock, EVENT_READ, sock.accept)
+        try:
+            child.setblocking(False)
+        except BaseException:
+            child.close()
+            raise
+        return child, peer
+
+    async def sock_connect(self, sock, address):
+        # The image's Unix connect is synchronous. A full accept queue
+        # requires retrying the connection once the listener has room.
+        return await self._socket_io(sock, EVENT_WRITE, sock.connect, address)
 
     async def sock_sendall(self, sock, data):
         self._check_socket(sock)

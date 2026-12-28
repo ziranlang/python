@@ -179,6 +179,15 @@ The Python adapter checks the destination before reading, retains the byte
 offset across short writes and removes only its own readiness callback when
 a wait ends. The tests use local socket pairs with nonblocking descriptors.
 
+The same methods support Linux abstract Unix socket names using the existing
+C99 `sys/socket.h`, `sys/un.h` and `__socket_names.h` implementation. Both
+length and raw bytes identify an address. Empty binds allocate a name, while
+an anonymous datagram sender has no address. The socket layer owns queues,
+backlog, readiness and descriptor lifetimes. Python wraps accepted descriptors
+and sets them nonblocking for `sock_accept`. The image has no Internet or
+filesystem-named endpoints. Tests compare immediate and delayed operations,
+packet boundaries, partial receives, sender identity and cancellation.
+
 `sock_sendfile` follows CPython 3.13.5 `Lib/asyncio/base_events.py` and
 `unix_events.py` for argument checks, explicit offsets and file position.
 The selector resumes the image's `os.sendfile` on write readiness and releases

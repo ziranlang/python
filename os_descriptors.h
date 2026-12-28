@@ -10,6 +10,7 @@
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 /* This file is included by builtin_io.c, which owns the image's file table.
@@ -79,8 +80,58 @@ static Value os_path_descriptor(Value op, Value args) {
   return creating ? zx(result) : zx_null();
 }
 
-static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset) {
-  int sending = zx_equal(op, "send"), receiving = zx_equal(op, "recv");
+/* Linux abstract Unix addresses start with NUL. Their length, including
+ * any trailing zeroes, is significant. An empty bind requests autobinding. */
+static socklen_t os_unix_address(Value bytes, struct sockaddr_un *address) {
+  size_t n;
+  unsigned char *data = py_bytes_data(bytes, &n);
+  if (n > sizeof address->sun_path || (n == sizeof address->sun_path && data[0])) {
+    free(data);
+    py_throw("OSError", "AF_UNIX path too long");
+  }
+  address->sun_family = AF_UNIX;
+  if (n) {
+    memcpy(address->sun_path, data, n);
+  }
+  free(data);
+  return sizeof(sa_family_t) + n + (n && address->sun_path[0] != 0);
+}
+
+static Value os_unix_name(const struct sockaddr_un *address, socklen_t length) {
+  if (!length) {
+    return zx_null();
+  }
+  if (length <= sizeof(sa_family_t)) {
+    return zx("");
+  }
+  size_t size = length - sizeof(sa_family_t);
+  if (!address->sun_path[0]) {
+    return py_make_bytes((const uint8_t *)address->sun_path, size);
+  }
+  return os_decode_path(address->sun_path, strnlen(address->sun_path, size));
+}
+
+static Value os_socket_name(Value op, int fd) {
+  struct sockaddr_un address = {0};
+  struct sockaddr *addr = (struct sockaddr *)&address;
+  socklen_t size = sizeof address;
+  int accepting = zx_equal(op, "accept");
+  int result = accepting                     ? accept4(fd, addr, &size, SOCK_CLOEXEC)
+               : zx_equal(op, "getsockname") ? getsockname(fd, addr, &size)
+                                             : getpeername(fd, addr, &size);
+  if (result < 0) {
+    return os_failure(errno, zx_null());
+  }
+  Value name = os_unix_name(&address, size);
+  return accepting ? py_tuple_from_array(zx_list(result, name)) : name;
+}
+
+static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset,
+                               Value target) {
+  int to = zx_equal(op, "sendto"), from = zx_equal(op, "recvfrom");
+  int sending = to || zx_equal(op, "send"), receiving = from || zx_equal(op, "recv");
+  struct sockaddr_un address = {0};
+  socklen_t length = to ? os_unix_address(target, &address) : sizeof address;
   int flags = sending || receiving ? wait_integer(offset) : 0;
   int writing = sending || zx_equal(op, "write") || zx_equal(op, "pwrite");
   int positioned = zx_equal(op, "pread") || zx_equal(op, "pwrite");
@@ -106,9 +157,11 @@ static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset) {
   }
   ssize_t result;
   if (sending) {
-    result = send(fd, bytes, n, flags | MSG_NOSIGNAL);
+    result = sendto(fd, bytes, n, flags | MSG_NOSIGNAL,
+                    to ? (struct sockaddr *)&address : NULL, to ? length : 0);
   } else if (receiving) {
-    result = recv(fd, bytes, n, flags);
+    result = recvfrom(fd, bytes, n, flags, from ? (struct sockaddr *)&address : NULL,
+                      from ? &length : NULL);
     /* MSG_TRUNC can report a packet size larger than the copied payload. */
     if (result > 0 && (size_t)result > n) {
       result = n;
@@ -120,7 +173,11 @@ static Value os_transfer_bytes(Value op, int fd, Value buffer, Value offset) {
   int code = errno;
   Value value = result < 0 || writing ? zx(result) : py_make_bytes(bytes, result);
   free(bytes);
-  return result < 0 ? os_failure(code, zx_null()) : value;
+  if (result < 0) {
+    return os_failure(code, zx_null());
+  }
+  return from ? py_tuple_from_array(zx_list(value, os_unix_name(&address, length)))
+              : value;
 }
 
 /* Validate every buffer before touching the descriptor. Scatter only the
@@ -429,6 +486,20 @@ static Value os_fd_call(Value op, Value args) {
     }
     return py_tuple_from_array(zx_list(pair[0], pair[1]));
   }
+  if (zx_equal(op, "bind") || zx_equal(op, "connect")) {
+    struct sockaddr_un address = {0};
+    socklen_t length = os_unix_address(second, &address);
+    struct sockaddr *addr = (struct sockaddr *)&address;
+    return os_checked(
+        zx_equal(op, "bind") ? bind(fd, addr, length) : connect(fd, addr, length), 0);
+  }
+  if (zx_equal(op, "listen")) {
+    return os_checked(listen(fd, wait_integer(second)), 0);
+  }
+  if (zx_equal(op, "accept") || zx_equal(op, "getsockname") ||
+      zx_equal(op, "getpeername")) {
+    return os_socket_name(op, fd);
+  }
   if (zx_equal(op, "getsockopt") || zx_equal(op, "setsockopt")) {
     int level = wait_integer(second), name = wait_integer(third), value;
     socklen_t size = sizeof value;
@@ -480,8 +551,9 @@ static Value os_fd_call(Value op, Value args) {
     return zx_null();
   }
   if (zx_equal(op, "read") || zx_equal(op, "write") || zx_equal(op, "pread") ||
-      zx_equal(op, "pwrite") || zx_equal(op, "send") || zx_equal(op, "recv")) {
-    return os_transfer_bytes(op, fd, second, third);
+      zx_equal(op, "pwrite") || zx_equal(op, "send") || zx_equal(op, "recv") ||
+      zx_equal(op, "sendto") || zx_equal(op, "recvfrom")) {
+    return os_transfer_bytes(op, fd, second, third, fourth);
   }
   if (zx_equal(op, "readv") || zx_equal(op, "writev") || zx_equal(op, "preadv") ||
       zx_equal(op, "pwritev")) {

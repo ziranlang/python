@@ -32,6 +32,17 @@ close = _os.close
 dup = _os.dup
 
 
+def _unix_address(address):
+    if isinstance(address, str):
+        return _os.fsencode(address)
+    if isinstance(address, bytes):
+        return address
+    with memoryview(address) as view:
+        if not view.c_contiguous:
+            raise BufferError('memoryview: underlying buffer is not C-contiguous')
+        return view.tobytes()
+
+
 class socket:
     def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
         if fileno is None:
@@ -80,6 +91,24 @@ class socket:
     def gettimeout(self):
         return self._timeout
 
+    def bind(self, address, /):
+        return _os._bind(self._fd, _unix_address(address))
+
+    def connect(self, address, /):
+        return _os._connect(self._fd, _unix_address(address))
+
+    def listen(self, backlog=128, /):
+        return _os._listen(self._fd, backlog)
+
+    def _accept(self):
+        return _os._accept(self._fd)
+
+    def getsockname(self):
+        return _os._getsockname(self._fd)
+
+    def getpeername(self):
+        return _os._getpeername(self._fd)
+
     def shutdown(self, how, /):
         return _os._shutdown(self._fd, how)
 
@@ -96,7 +125,19 @@ class socket:
             return b''
         return _os._recv(self._fd, bufsize, flags)
 
+    def recvfrom(self, bufsize, flags=0, /):
+        if bufsize < 0:
+            raise ValueError('negative buffersize in recvfrom')
+        return _os._recvfrom(self._fd, bufsize, flags)
+
     def recv_into(self, buffer, nbytes=0, flags=0):
+        return self._read_into(buffer, nbytes, flags, False)
+
+    def recvfrom_into(self, buffer, nbytes=0, flags=0):
+        return self._read_into(buffer, nbytes, flags, True)
+
+    def _read_into(self, buffer, nbytes, flags, addressed):
+        method = 'recvfrom_into' if addressed else 'recv_into'
         # Validate the destination before removing data from the socket queue.
         try:
             view = memoryview(buffer)
@@ -105,15 +146,21 @@ class socket:
         if view is None or view.readonly or not view.c_contiguous:
             if view is not None:
                 view.release()
-            raise TypeError('recv_into() argument 1 must be read-write bytes-like object, not '
+            raise TypeError(method + '() argument 1 must be read-write bytes-like object, not '
                             + type(buffer).__name__)
         with view, view.cast('B') as dest:
             nbytes = _operator.index(nbytes)
             flags = _operator.index(flags)
             if nbytes < 0:
-                raise ValueError('negative buffersize in recv_into')
+                raise ValueError('negative buffersize in ' + method)
             if nbytes > len(dest):
+                if addressed:
+                    raise ValueError('nbytes is greater than the length of the buffer')
                 raise ValueError('buffer too small for requested bytes')
+            if addressed:
+                data, sender = self.recvfrom(nbytes or len(dest), flags)
+                dest[:len(data)] = data
+                return len(data), sender
             if not len(dest):
                 return 0
             data = _os._recv(self._fd, nbytes or len(dest), flags)
@@ -122,6 +169,15 @@ class socket:
 
     def send(self, data, flags=0, /):
         return _os._send(self._fd, data, flags)
+
+    def sendto(self, data, /, *args):
+        if len(args) == 1:
+            flags, address = 0, args[0]
+        elif len(args) == 2:
+            flags, address = args
+        else:
+            raise TypeError('sendto() takes 2 or 3 arguments (' + str(len(args) + 1) + ' given)')
+        return _os._sendto(self._fd, data, flags, _unix_address(address))
 
     def sendall(self, data, flags=0, /):
         sent = self.send(data, flags)

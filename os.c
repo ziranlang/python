@@ -382,6 +382,14 @@ static void zx_module_init(void) {
   zxv_export("_shutdown", zxv_bind(os_file_control, zx("shutdown")));
   zxv_export("_send", zxv_bind(os_file_control, zx("send")));
   zxv_export("_recv", zxv_bind(os_file_control, zx("recv")));
+  zxv_export("_bind", zxv_bind(os_file_control, zx("bind")));
+  zxv_export("_connect", zxv_bind(os_file_control, zx("connect")));
+  zxv_export("_listen", zxv_bind(os_file_control, zx("listen")));
+  zxv_export("_accept", zxv_bind(os_file_control, zx("accept")));
+  zxv_export("_getsockname", zxv_bind(os_file_control, zx("getsockname")));
+  zxv_export("_getpeername", zxv_bind(os_file_control, zx("getpeername")));
+  zxv_export("_sendto", zxv_bind(os_file_control, zx("sendto")));
+  zxv_export("_recvfrom", zxv_bind(os_file_control, zx("recvfrom")));
   zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));
   zxv_export("DirEntry", os_entry_class());
   zxv_export("getenv", zxv_bind(os_getenv, zx("getenv")));

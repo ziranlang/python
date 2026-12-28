@@ -370,6 +370,22 @@ export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
 
+export declare function _recvfrom(...args: any[]): any;
+
+export declare function _sendto(...args: any[]): any;
+
+export declare function _getpeername(...args: any[]): any;
+
+export declare function _getsockname(...args: any[]): any;
+
+export declare function _accept(...args: any[]): any;
+
+export declare function _listen(...args: any[]): any;
+
+export declare function _connect(...args: any[]): any;
+
+export declare function _bind(...args: any[]): any;
+
 export declare function _recv(...args: any[]): any;
 
 export declare function _send(...args: any[]): any;
