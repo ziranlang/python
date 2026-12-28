@@ -11,6 +11,7 @@ import posix
 import re
 import subprocess
 import sys
+import termios
 
 
 WAIT = ('WCOREDUMP', 'WEXITSTATUS', 'WIFCONTINUED', 'WIFEXITED', 'WIFSIGNALED',
@@ -54,7 +55,16 @@ DESCRIPTORS = (
     'getpid', 'getppid', 'getpgid', 'getpgrp', 'getsid', 'getuid', 'geteuid', 'getresuid',
     'getgid', 'getegid', 'getresgid', 'getgroups', 'getpriority', 'getloadavg',
     'sched_getscheduler', 'sched_getaffinity', 'sched_rr_get_interval', 'sched_yield',
+    'openpty', 'posix_openpt', 'grantpt', 'unlockpt', 'ptsname', 'ttyname', 'tcgetpgrp',
 )
+
+
+def terminal_constants():
+    lines = ['# Linux constants generated from CPython 3.13.5 by generate_os.py.']
+    for name, value in sorted(vars(termios).items()):
+        if type(value) is int and not name.startswith('_'):
+            lines.append(f'{name} = {value}')
+    return '\n'.join(lines) + '\n'
 
 
 def errors():
@@ -236,7 +246,9 @@ def source():
     for op in ('fcntl', 'flock', 'select', 'poll', 'epoll_create', 'epoll_ctl', 'epoll_wait',
                'socket', 'socketpair', 'getsockopt', 'setsockopt', 'shutdown', 'send', 'recv',
                'bind', 'connect', 'listen', 'accept', 'getsockname', 'getpeername',
-               'sendto', 'recvfrom', 'prlimit', 'getrusage'):
+               'sendto', 'recvfrom', 'prlimit', 'getrusage',
+               'tcgetattr', 'tcsetattr', 'tcgetwinsize', 'tcsetwinsize',
+               'tcdrain', 'tcflush', 'tcflow', 'tcsendbreak'):
         lines.append(f'  zxv_export("_{op}", zxv_bind(os_file_control, zx("{op}")));')
     lines.append('  zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));')
     lines.append('  zxv_export("DirEntry", os_entry_class());')
@@ -268,7 +280,8 @@ if __name__ == '__main__':
     parser.add_argument('--check', action='store_true')
     options = parser.parse_args()
     for filename, text in [('os.c', source()), ('os_errors.h', errors()),
-                           ('library/posix.py', posix_source())]:
+                           ('library/posix.py', posix_source()),
+                           ('library/_termios_constants.py', terminal_constants())]:
         target = Path(__file__).parent / filename
         if options.check:
             if target.read_text() != text:

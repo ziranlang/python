@@ -593,3 +593,14 @@ layout and error behavior. `os_resource.h` reuses the SDK's C99
 Updates use the image's existing descriptor table and never change the
 runner's own limits. The provider can change `RLIMIT_NOFILE` for the current
 image. It cannot change other process limits or inspect arbitrary processes.
+
+# Private terminals
+
+The C99 SDK's `pty.h`, `termios.h` and descriptor table already route private
+terminal pairs through `host.terminal`. Reuse that provider and keep its
+no-controlling-terminal policy. The Python adapter maps Linux's 19 kernel
+control bytes to the 32 slots in CPython 3.13.5's glibc layout and validates
+master descriptors before calling `grantpt`. Constants come from the same
+reference as `os`. The mode transformations adapt Steen Lumholt's CPython
+3.13.5 `Lib/tty.py` under `LICENSE-CPython.txt`. No process fork, child
+session management or terminal emulation is provided by this adapter.

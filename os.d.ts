@@ -176,6 +176,20 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function tcgetpgrp(...args: any[]): any;
+
+export declare function ttyname(...args: any[]): any;
+
+export declare function ptsname(...args: any[]): any;
+
+export declare function unlockpt(...args: any[]): any;
+
+export declare function grantpt(...args: any[]): any;
+
+export declare function posix_openpt(...args: any[]): any;
+
+export declare function openpty(...args: any[]): any;
+
 export declare function sched_yield(...args: any[]): any;
 
 export declare function sched_rr_get_interval(...args: any[]): any;
@@ -409,6 +423,22 @@ export declare function getenv(...args: any[]): any;
 export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
+
+export declare function _tcsendbreak(...args: any[]): any;
+
+export declare function _tcflow(...args: any[]): any;
+
+export declare function _tcflush(...args: any[]): any;
+
+export declare function _tcdrain(...args: any[]): any;
+
+export declare function _tcsetwinsize(...args: any[]): any;
+
+export declare function _tcgetwinsize(...args: any[]): any;
+
+export declare function _tcsetattr(...args: any[]): any;
+
+export declare function _tcgetattr(...args: any[]): any;
 
 export declare function _getrusage(...args: any[]): any;
 

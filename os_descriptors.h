@@ -298,6 +298,7 @@ static Value os_unsigned_value(uint64_t number) {
 
 #include "os_linux.h"
 #include "os_resource.h"
+#include "os_terminal.h"
 #include "os_xattr.h"
 #include "os_timer.h"
 #include "os_select.h"
@@ -536,10 +537,18 @@ static Value os_fd_call(Value op, Value args) {
     unsigned initial = os_unsigned(first, 1, 0);
     return os_checked(eventfd(initial, os_default_int(second, EFD_CLOEXEC)), 1);
   }
+  if (zx_equal(op, "openpty")) {
+    return os_openpty();
+  }
+  if (zx_equal(op, "posix_openpt")) {
+    return os_checked(posix_openpt(wait_integer(first) | O_CLOEXEC), 1);
+  }
+  int terminal = os_terminal_control(op);
   int sync = zx_equal(op, "fsync") || zx_equal(op, "fdatasync");
   int control = zx_equal(op, "fcntl") || zx_equal(op, "flock");
   int limit = zx_equal(op, "fpathconf") || zx_equal(op, "pathconf");
-  if ((sync || control || limit) && !py_is_real(first) &&
+  if ((sync || control || limit || terminal) &&
+      (!py_is_real(first) || (terminal && py_is_float(first))) &&
       !zx_equal(zxv_typeof(first), "bigint")) {
     if (py_absent(first) || py_absent(zx_get(first, "fileno"))) {
       py_throw("TypeError", "argument must be an int, or have a fileno() method.");
@@ -550,6 +559,13 @@ static Value os_fd_call(Value op, Value args) {
     }
   }
   int fd = wait_integer(first);
+  if (zx_equal(op, "ttyname")) {
+    char *name = ttyname(fd);
+    return name ? os_decode_path(name, strlen(name)) : os_failure(errno, zx_null());
+  }
+  if (zx_equal(op, "tcgetpgrp")) {
+    return os_checked(tcgetpgrp(fd), 1);
+  }
   if (zx_equal(op, "socket") || zx_equal(op, "socketpair")) {
     int domain = fd, type = wait_integer(second) | SOCK_CLOEXEC;
     int protocol = wait_integer(third);
@@ -680,11 +696,14 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "ftruncate")) {
     return os_checked(ftruncate(fd, integer_arg(second)), 0);
   }
-  if (sync || control || limit) {
+  if (sync || control || limit || terminal) {
     if (fd < 0) {
       py_throw_val("ValueError",
                    zx_join("file descriptor cannot be a negative integer (",
                            py_digits(fd), ")"));
+    }
+    if (terminal) {
+      return os_terminal_call(op, fd, second, third);
     }
     if (limit) {
       return os_path_limit(zx_null(), fd, wait_integer(second));

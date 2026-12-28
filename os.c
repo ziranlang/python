@@ -87,6 +87,13 @@ static const OsSignature descriptor_signatures[] = {
     {"sched_getaffinity", 1, 1, 0, {NULL}},
     {"sched_rr_get_interval", 1, 1, 0, {NULL}},
     {"sched_yield", 0, 0, 0, {NULL}},
+    {"openpty", 0, 0, 0, {NULL}},
+    {"posix_openpt", 1, 1, 0, {NULL}},
+    {"grantpt", 1, 1, 0, {NULL}},
+    {"unlockpt", 1, 1, 0, {NULL}},
+    {"ptsname", 1, 1, 0, {NULL}},
+    {"ttyname", 1, 1, 0, {NULL}},
+    {"tcgetpgrp", 1, 1, 0, {NULL}},
 };
 
 static Value os_confstr(int key) {
@@ -412,6 +419,14 @@ static void zx_module_init(void) {
   zxv_export("_recvfrom", zxv_bind(os_file_control, zx("recvfrom")));
   zxv_export("_prlimit", zxv_bind(os_file_control, zx("prlimit")));
   zxv_export("_getrusage", zxv_bind(os_file_control, zx("getrusage")));
+  zxv_export("_tcgetattr", zxv_bind(os_file_control, zx("tcgetattr")));
+  zxv_export("_tcsetattr", zxv_bind(os_file_control, zx("tcsetattr")));
+  zxv_export("_tcgetwinsize", zxv_bind(os_file_control, zx("tcgetwinsize")));
+  zxv_export("_tcsetwinsize", zxv_bind(os_file_control, zx("tcsetwinsize")));
+  zxv_export("_tcdrain", zxv_bind(os_file_control, zx("tcdrain")));
+  zxv_export("_tcflush", zxv_bind(os_file_control, zx("tcflush")));
+  zxv_export("_tcflow", zxv_bind(os_file_control, zx("tcflow")));
+  zxv_export("_tcsendbreak", zxv_bind(os_file_control, zx("tcsendbreak")));
   zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));
   zxv_export("DirEntry", os_entry_class());
   zxv_export("getenv", zxv_bind(os_getenv, zx("getenv")));
@@ -531,6 +546,13 @@ static void zx_module_init(void) {
   zxv_export("sched_getaffinity", zxv_bind(os_descriptor, zx(79)));
   zxv_export("sched_rr_get_interval", zxv_bind(os_descriptor, zx(80)));
   zxv_export("sched_yield", zxv_bind(os_descriptor, zx(81)));
+  zxv_export("openpty", zxv_bind(os_descriptor, zx(82)));
+  zxv_export("posix_openpt", zxv_bind(os_descriptor, zx(83)));
+  zxv_export("grantpt", zxv_bind(os_descriptor, zx(84)));
+  zxv_export("unlockpt", zxv_bind(os_descriptor, zx(85)));
+  zxv_export("ptsname", zxv_bind(os_descriptor, zx(86)));
+  zxv_export("ttyname", zxv_bind(os_descriptor, zx(87)));
+  zxv_export("tcgetpgrp", zxv_bind(os_descriptor, zx(88)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);
