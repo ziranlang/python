@@ -58,7 +58,7 @@ DESCRIPTORS = (
     'openpty', 'posix_openpt', 'grantpt', 'unlockpt', 'ptsname', 'ttyname', 'tcgetpgrp',
     'chown', 'lchown', 'fchown', 'get_terminal_size',
     'sched_getparam', 'sched_setparam', 'sched_setscheduler', 'sched_setaffinity',
-    'statvfs', 'fstatvfs', 'nice', 'setpriority',
+    'statvfs', 'fstatvfs', 'nice', 'setpriority', 'times', 'uname',
 )
 
 
@@ -104,7 +104,8 @@ def descriptor_signatures():
 def posix_source():
     # Only expose names shared by the native module and this OS adapter.
     # In particular, Python-level os helpers do not belong to posix.
-    names = set(WAIT + DESCRIPTORS + CONFIGS + ('DirEntry', 'error', 'fspath', 'statvfs_result'))
+    records = ('statvfs_result', 'times_result', 'uname_result')
+    names = set(WAIT + DESCRIPTORS + CONFIGS + records + ('DirEntry', 'error', 'fspath'))
     for group in FILES.values():
         names.update(group)
     names.update(n for n in os.__all__ if n.isupper() and type(getattr(os, n)) is int)

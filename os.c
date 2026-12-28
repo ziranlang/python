@@ -106,6 +106,8 @@ static const OsSignature descriptor_signatures[] = {
     {"fstatvfs", 1, 1, 0, {NULL}},
     {"nice", 1, 1, 0, {NULL}},
     {"setpriority", 3, 3, 3, {"which", "who", "priority"}},
+    {"times", 0, 0, 0, {NULL}},
+    {"uname", 0, 0, 0, {NULL}},
 };
 
 static Value os_confstr(int key) {
@@ -577,6 +579,8 @@ static void zx_module_init(void) {
   zxv_export("fstatvfs", zxv_bind(os_descriptor, zx(98)));
   zxv_export("nice", zxv_bind(os_descriptor, zx(99)));
   zxv_export("setpriority", zxv_bind(os_descriptor, zx(100)));
+  zxv_export("times", zxv_bind(os_descriptor, zx(101)));
+  zxv_export("uname", zxv_bind(os_descriptor, zx(102)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);

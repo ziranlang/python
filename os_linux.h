@@ -2,6 +2,38 @@
 #define ZIRAN_PY_OS_LINUX_H
 
 #include <sched.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+
+/* times() counts scheduler ticks, including the elapsed field. The clock
+ * used by clock() to measure CPU time can have a different frequency. */
+static Value os_process_times(void) {
+  errno = 0;
+  long frequency = sysconf(_SC_CLK_TCK);
+  if (frequency <= 0) {
+    return os_failure(errno ? errno : EINVAL, zx_null());
+  }
+  struct tms usage;
+  clock_t elapsed = times(&usage);
+  if (elapsed == (clock_t)-1) {
+    return os_failure(errno, zx_null());
+  }
+  double ticks = (double)frequency;
+  return zx_list(usage.tms_utime / ticks, usage.tms_stime / ticks,
+                 usage.tms_cutime / ticks, usage.tms_cstime / ticks, elapsed / ticks);
+}
+
+static Value os_uname(void) {
+  struct utsname info;
+  if (uname(&info) < 0) {
+    return os_failure(errno, zx_null());
+  }
+  return zx_list(os_decode_path(info.sysname, strlen(info.sysname)),
+                 os_decode_path(info.nodename, strlen(info.nodename)),
+                 os_decode_path(info.release, strlen(info.release)),
+                 os_decode_path(info.version, strlen(info.version)),
+                 os_decode_path(info.machine, strlen(info.machine)));
+}
 
 /* Read all three IDs together. This also preserves the provider's error
  * status, which a bare unsigned uid_t or gid_t cannot represent. */

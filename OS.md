@@ -69,6 +69,11 @@ set-ID execution. A host without memory statistics cannot report capacity.
 `shutil.disk_usage` converts blocks to bytes using `f_frsize`. It subtracts
 `f_bfree` to calculate use and reports `f_bavail` as free space.
 
+`times` converts all five host tick counts to seconds with `SC_CLK_TCK`.
+`uname` decodes the five Linux system identifiers using UTF-8 with
+surrogateescape. Each call returns a fresh struct sequence from the same
+provider used by C99. Both calls require Linux host support.
+
 Process, session and group identifiers come from the C99 `<unistd.h>`
 interface. User and group queries read the real, effective and saved IDs
 in one operation so provider failures remain distinguishable from unsigned

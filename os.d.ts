@@ -179,6 +179,10 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function uname(...args: any[]): any;
+
+export declare function times(...args: any[]): any;
+
 export declare function setpriority(...args: any[]): any;
 
 export declare function nice(...args: any[]): any;

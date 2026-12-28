@@ -468,6 +468,12 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "getrusage")) {
     return os_getrusage(first);
   }
+  if (zx_equal(op, "times")) {
+    return os_process_times();
+  }
+  if (zx_equal(op, "uname")) {
+    return os_uname();
+  }
   if (zx_equal(op, "getpid")) {
     return os_checked(getpid(), 1);
   }

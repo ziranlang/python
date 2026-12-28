@@ -46,7 +46,7 @@ static Value os_filename(Value value) {
 
 /* The frontend supplies the Python struct-sequence constructor. */
 static Value os_record_factory, os_terminal_record, os_scheduler_record,
-    os_volume_record;
+    os_volume_record, os_times_record, os_uname_record;
 
 static Value os_stat_records(Value unused, Value args) {
   (void)unused;
@@ -54,6 +54,8 @@ static Value os_stat_records(Value unused, Value args) {
   os_terminal_record = zx_get(args, 1);
   os_scheduler_record = zx_get(args, 2);
   os_volume_record = zx_get(args, 3);
+  os_times_record = zx_get(args, 4);
+  os_uname_record = zx_get(args, 5);
   return zx_null();
 }
 

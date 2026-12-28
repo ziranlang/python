@@ -54,6 +54,16 @@ static Value os_descriptor(Value index, Value args) {
       &descriptor_signatures[(int)zx_number(py_numeric_payload(index))];
   Value kw;
   size_t n = py_split_args(args, &kw);
+  if (!sig->positional && !sig->named) {
+    if (!py_absent(kw) && zx_length(zxv_keys(kw))) {
+      py_throw_val("TypeError",
+                   zx_join("posix.", sig->name, "() takes no keyword arguments"));
+    }
+    if (n) {
+      py_throw_val("TypeError", zx_join("posix.", sig->name, "() takes no arguments (",
+                                        py_digits(n), " given)"));
+    }
+  }
   if (n > sig->positional) {
     py_throw("TypeError", "too many positional arguments");
   }
@@ -162,11 +172,15 @@ static Value os_descriptor(Value index, Value args) {
   if (zx_equal(op, "sched_rr_get_interval")) {
     return py_float(index, zx_number(result));
   }
-  if (zx_equal(op, "getloadavg")) {
-    for (int i = 0; i < 3; i++) {
+  if (zx_equal(op, "uname")) {
+    return zx_call(os_uname_record, result);
+  }
+  if (zx_equal(op, "getloadavg") || zx_equal(op, "times")) {
+    for (size_t i = 0; i < zx_length(result); i++) {
       zx_set(result, i, py_float(index, zx_number(zx_get(result, i))));
     }
-    return py_tuple_from_array(result);
+    return zx_equal(op, "times") ? zx_call(os_times_record, result)
+                                 : py_tuple_from_array(result);
   }
   if (zx_equal(op, "timerfd_gettime") || zx_equal(op, "timerfd_settime")) {
     return py_tuple_from_array(zx_list(py_float(index, zx_number(zx_get(result, 0))),
@@ -184,7 +198,8 @@ static Value os_numeric(Value unused, Value args) {
        i++) {
     const char *name = descriptor_signatures[i].name;
     if (!strcmp(name, "timerfd_gettime") || !strcmp(name, "timerfd_settime") ||
-        !strcmp(name, "sched_rr_get_interval") || !strcmp(name, "getloadavg")) {
+        !strcmp(name, "sched_rr_get_interval") || !strcmp(name, "getloadavg") ||
+        !strcmp(name, "times")) {
       Value context = py_numeric_context(zx_get(args, 0), zx(i));
       zx_set(result, name, zxv_bind(os_descriptor, context));
     }
