@@ -289,3 +289,22 @@ use the raw Unicode escape representation required by `decode_header`.
 The supported scope is string input to `decode_header`, Base64 and
 quoted-printable header and body functions, and the header parsing error
 hierarchy. It does not include `Header` objects or the message parser.
+
+# Command-line options and unittest log capture
+
+`library/optparse.py` adapts CPython 3.13.5 `Lib/optparse.py` (Optik 1.5.3,
+BSD three-clause terms retained in `__copyright__`, source SHA-256
+`07d224301cba312fa0697bff9cd5a4bb4f778a90629632091b3f4ae874d89af5`).
+The C99 `python-argparse` option consumer owns a different action model,
+error syntax and help layout. Optik exposes its mutable remaining argument
+lists to callbacks, allows replacement of option aliases and has its own
+abbreviation and conversion rules. These stay in the portable Python adapter.
+It uses `os.getenv` for the terminal width and the existing gettext and
+textwrap adapters. `Values.read_module` and `Values.read_file` depend on
+dynamic imports and `exec` respectively and are not implemented.
+
+`library/unittest/_log.py` adapts CPython 3.13.5 `Lib/unittest/_log.py`
+(PSF License Version 2, `LICENSE-CPython.txt`). It uses the existing logging
+handler, formatter and level registry and `unittest`'s failure handling.
+A capture temporarily isolates a logger and restores its handlers, level and
+propagation before checking the assertion, including on exceptional exits.
