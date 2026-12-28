@@ -69,6 +69,72 @@ static Value os_affinity(pid_t pid) {
   }
 }
 
+/* Validate before allocating a variable-width Linux CPU mask. A failing
+ * iterator or integer conversion must not leak the mask or change affinity. */
+static Value os_set_affinity(pid_t pid, Value source) {
+  Value values = py_to_array(source);
+  size_t cpus = CPU_SETSIZE;
+  for (size_t i = 0; i < zx_length(values); i++) {
+    Value item = zx_get(values, i);
+    if ((!py_is_real(item) || py_is_float(item)) &&
+        !zx_equal(zxv_typeof(item), "bigint")) {
+      py_throw_val(
+          "TypeError",
+          zx_join("expected an iterator of ints, but iterator yielded <class '",
+                  py_type_name(item), "'>"));
+    }
+    int cpu = wait_integer(item);
+    if (cpu < 0) {
+      py_throw("ValueError", "negative CPU number");
+    }
+    if ((size_t)cpu >= cpus) {
+      cpus = (size_t)cpu + 1;
+    }
+  }
+  size_t size = CPU_ALLOC_SIZE(cpus);
+  cpu_set_t *mask = CPU_ALLOC(cpus);
+  if (!mask) {
+    py_throw("MemoryError", "");
+  }
+  CPU_ZERO_S(size, mask);
+  for (size_t i = 0; i < zx_length(values); i++) {
+    CPU_SET_S((int)zx_number(zx_get(values, i)), size, mask);
+  }
+  int result = sched_setaffinity(pid, size, mask);
+  int code = errno;
+  CPU_FREE(mask);
+  return result < 0 ? os_failure(code, zx_null()) : zx_null();
+}
+
+static Value os_scheduler_call(Value op, Value first, Value second, Value third) {
+  if (py_is_real(first) && !py_is_float(first)) {
+    if (zx_number(first) > INT32_MAX) {
+      py_throw("OverflowError", "signed integer is greater than maximum");
+    }
+    if (zx_number(first) < -2147483648.0) {
+      py_throw("OverflowError", "signed integer is less than minimum");
+    }
+  }
+  pid_t pid = wait_integer(first);
+  if (zx_equal(op, "sched_setaffinity")) {
+    return os_set_affinity(pid, second);
+  }
+  struct sched_param param;
+  if (zx_equal(op, "sched_getparam")) {
+    if (sched_getparam(pid, &param) < 0) {
+      return os_failure(errno, zx_null());
+    }
+    return zx(param.sched_priority);
+  }
+  if (zx_equal(op, "sched_setparam")) {
+    param.sched_priority = wait_integer(second);
+    return os_checked(sched_setparam(pid, &param), 0);
+  }
+  int policy = wait_integer(second);
+  param.sched_priority = wait_integer(third);
+  return os_checked(sched_setscheduler(pid, policy, &param), 0);
+}
+
 /* Linux dev_t splits major after 12 bits and minor after 8 bits. Python
  * maps the all-ones sentinel back to -1 for each component. */
 static uint32_t os_component(Value value) {

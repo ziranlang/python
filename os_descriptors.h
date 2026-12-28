@@ -476,6 +476,10 @@ static Value os_fd_call(Value op, Value args) {
     }
     return zx_list(samples[0], samples[1], samples[2]);
   }
+  if (zx_equal(op, "sched_getparam") || zx_equal(op, "sched_setparam") ||
+      zx_equal(op, "sched_setscheduler") || zx_equal(op, "sched_setaffinity")) {
+    return os_scheduler_call(op, first, second, third);
+  }
   if (zx_equal(op, "sched_getscheduler")) {
     return os_checked(sched_getscheduler(wait_integer(first)), 1);
   }
@@ -603,6 +607,15 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "eventfd")) {
     unsigned initial = os_unsigned(first, 1, 0);
     return os_checked(eventfd(initial, os_default_int(second, EFD_CLOEXEC)), 1);
+  }
+  if (zx_equal(op, "get_terminal_size")) {
+    int fd = os_default_int(first, STDOUT_FILENO);
+    struct winsize size;
+    if (fcntl(fd, F_GETFD) < 0 || tcgetwinsize(fd, &size) < 0) {
+      return os_failure(errno, zx_null());
+    }
+    /* os.terminal_size is (columns, lines), opposite to termios. */
+    return zx_list(size.ws_col, size.ws_row);
   }
   if (zx_equal(op, "openpty")) {
     return os_openpty();

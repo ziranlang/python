@@ -97,6 +97,11 @@ static const OsSignature descriptor_signatures[] = {
     {"chown", 3, 3, 5, {"path", "uid", "gid", "dir_fd", "follow_symlinks"}},
     {"lchown", 3, 3, 3, {"path", "uid", "gid"}},
     {"fchown", 3, 3, 3, {"fd", "uid", "gid"}},
+    {"get_terminal_size", 0, 1, 0, {NULL}},
+    {"sched_getparam", 1, 1, 0, {NULL}},
+    {"sched_setparam", 2, 2, 0, {NULL}},
+    {"sched_setscheduler", 3, 3, 0, {NULL}},
+    {"sched_setaffinity", 2, 2, 0, {NULL}},
 };
 
 static Value os_confstr(int key) {
@@ -559,6 +564,11 @@ static void zx_module_init(void) {
   zxv_export("chown", zxv_bind(os_descriptor, zx(89)));
   zxv_export("lchown", zxv_bind(os_descriptor, zx(90)));
   zxv_export("fchown", zxv_bind(os_descriptor, zx(91)));
+  zxv_export("get_terminal_size", zxv_bind(os_descriptor, zx(92)));
+  zxv_export("sched_getparam", zxv_bind(os_descriptor, zx(93)));
+  zxv_export("sched_setparam", zxv_bind(os_descriptor, zx(94)));
+  zxv_export("sched_setscheduler", zxv_bind(os_descriptor, zx(95)));
+  zxv_export("sched_setaffinity", zxv_bind(os_descriptor, zx(96)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);

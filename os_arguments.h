@@ -72,6 +72,15 @@ static Value os_descriptor(Value index, Value args) {
     zxv_append(fields, field);
   }
   Value op = zx(sig->name);
+  if (zx_equal(op, "sched_setparam") || zx_equal(op, "sched_setscheduler")) {
+    int index = count - 1;
+    Value param = zx_get(fields, index);
+    if (py_absent(param) || py_absent(os_scheduler_record) ||
+        !zx_equal(zx_get(param, "$type"), os_scheduler_record)) {
+      py_throw("TypeError", "must have a sched_param object");
+    }
+    zx_set(fields, index, zx_get(param, "sched_priority"));
+  }
   if (zx_equal(op, "confstr")) {
     return os_confstr(os_configuration_key(zx_get(fields, 0), os_confstr_names));
   }
@@ -140,6 +149,12 @@ static Value os_descriptor(Value index, Value args) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
   }
   Value result = zx_call(OS_FS, "descriptor", sig->name, fields);
+  if (zx_equal(op, "get_terminal_size")) {
+    return zx_call(os_terminal_record, result);
+  }
+  if (zx_equal(op, "sched_getparam")) {
+    return zx_call(os_scheduler_record, result);
+  }
   if (zx_equal(op, "sched_rr_get_interval")) {
     return py_float(index, zx_number(result));
   }

@@ -56,7 +56,8 @@ DESCRIPTORS = (
     'getgid', 'getegid', 'getresgid', 'getgroups', 'getpriority', 'getloadavg',
     'sched_getscheduler', 'sched_getaffinity', 'sched_rr_get_interval', 'sched_yield',
     'openpty', 'posix_openpt', 'grantpt', 'unlockpt', 'ptsname', 'ttyname', 'tcgetpgrp',
-    'chown', 'lchown', 'fchown',
+    'chown', 'lchown', 'fchown', 'get_terminal_size',
+    'sched_getparam', 'sched_setparam', 'sched_setscheduler', 'sched_setaffinity',
 )
 
 
@@ -82,7 +83,12 @@ def descriptor_signatures():
     # Named parameters form a suffix after any positional-only arguments.
     lines = ['static const OsSignature descriptor_signatures[] = {']
     for name in DESCRIPTORS:
-        params = list(inspect.signature(getattr(os, name)).parameters.values())
+        if name == 'get_terminal_size':
+            # Argument Clinic spells the stdout descriptor as <unrepresentable>.
+            assert os.get_terminal_size.__text_signature__ == '($module, fd=<unrepresentable>, /)'
+            params = [inspect.Parameter('fd', inspect.Parameter.POSITIONAL_ONLY, default=1)]
+        else:
+            params = list(inspect.signature(getattr(os, name)).parameters.values())
         required = sum(p.default is inspect.Parameter.empty for p in params)
         positional = sum(p.kind != p.KEYWORD_ONLY for p in params)
         named = [json.dumps(p.name) for p in params if p.kind != p.POSITIONAL_ONLY]
