@@ -6,11 +6,13 @@ returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
 from asyncio import Future, SendfileNotAvailableError, ensure_future, get_running_loop as _task_loop
+from asyncio import ReadTransport, WriteTransport
 from heapq import heappop, heappush
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
 from socket import SOCK_STREAM, socketpair
 from time import monotonic
 import os
+import stat
 import sys
 import warnings
 
@@ -38,6 +40,29 @@ class BaseEventLoop(AbstractEventLoop):
 
     def create_future(self):
         return Future(loop=self)
+
+    async def connect_read_pipe(self, protocol_factory, pipe):
+        return await self._connect_pipe(protocol_factory, pipe, self._make_read_pipe_transport)
+
+    async def connect_write_pipe(self, protocol_factory, pipe):
+        return await self._connect_pipe(protocol_factory, pipe, self._make_write_pipe_transport)
+
+    def _make_read_pipe_transport(self, pipe, protocol, waiter=None, extra=None):
+        raise NotImplementedError()
+
+    def _make_write_pipe_transport(self, pipe, protocol, waiter=None, extra=None):
+        raise NotImplementedError()
+
+    async def _connect_pipe(self, factory, pipe, make_transport):
+        protocol = factory()
+        waiter = self.create_future()
+        transport = make_transport(pipe, protocol, waiter)
+        try:
+            await waiter
+        except BaseException:
+            transport.close()
+            raise
+        return transport, protocol
 
     async def sock_sendfile(self, sock, file, offset=0, count=None, *, fallback=True):
         if self._debug and sock.gettimeout() != 0:
@@ -248,6 +273,12 @@ class SelectorEventLoop(BaseEventLoop):
                 self._csock.close()
             self._selector.close()
             raise
+
+    def _make_read_pipe_transport(self, pipe, protocol, waiter=None, extra=None):
+        return _ReadPipe(self, pipe, protocol, waiter, extra)
+
+    def _make_write_pipe_transport(self, pipe, protocol, waiter=None, extra=None):
+        return _WritePipe(self, pipe, protocol, waiter, extra)
 
     def _write_to_self(self):
         writer = self._csock
@@ -527,3 +558,192 @@ def set_event_loop(loop):
 
 
 Future._get_loop = get_event_loop
+
+
+class _Pipe:
+    def __init__(self, loop, pipe, protocol, waiter, extra):
+        fd = pipe.fileno()
+        mode = os.fstat(fd).st_mode
+        if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISCHR(mode)):
+            raise ValueError(self._invalid)
+        os.set_blocking(fd, False)
+        self._extra = {} if extra is None else extra
+        self._extra['pipe'] = pipe
+        self._loop = loop
+        self._protocol = protocol
+        self._fd = fd
+        self._closing = False
+        self._finished = False
+        self._paused = False
+        loop.call_soon(protocol.connection_made, self)
+        if not stat.S_ISCHR(mode) or isinstance(self, ReadTransport):
+            loop.call_soon(self._watch_pipe)
+        if waiter is not None:
+            loop.call_soon(self._connected, waiter)
+
+    def _connected(self, waiter):
+        if not waiter.cancelled():
+            waiter.set_result(None)
+
+    def _watch_pipe(self):
+        if not self._closing and not self._paused:
+            self._loop.add_reader(self._fd, self._read_ready)
+
+    def get_protocol(self):
+        return self._protocol
+
+    def set_protocol(self, protocol):
+        self._protocol = protocol
+
+    def is_closing(self):
+        return self._closing
+
+    def _finish(self, error=None):
+        if not self._finished:
+            self._finished = self._closing = True
+            self._loop.remove_reader(self._fd)
+            self._loop.call_soon(self._lost, error)
+
+    def _lost(self, error):
+        try:
+            self._protocol.connection_lost(error)
+        finally:
+            self._extra['pipe'].close()
+            self._protocol = self._loop = None
+
+
+class _ReadPipe(_Pipe, ReadTransport):
+    _invalid = 'Pipe transport is for pipes/sockets only.'
+
+    def is_reading(self):
+        return not self._closing and not self._paused
+
+    def pause_reading(self):
+        if self.is_reading():
+            self._paused = True
+            self._loop.remove_reader(self._fd)
+
+    def resume_reading(self):
+        if self._paused and not self._closing:
+            self._paused = False
+            self._watch_pipe()
+
+    def _read_ready(self):
+        try:
+            data = os.read(self._fd, 256 * 1024)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as error:
+            self._finish(error)
+            return
+        if data:
+            self._protocol.data_received(data)
+        else:
+            self._loop.call_soon(self._protocol.eof_received)
+            self._finish()
+
+    def close(self):
+        self._finish()
+
+
+class _WritePipe(_Pipe, WriteTransport):
+    _invalid = 'Pipe transport is only for pipes, sockets and character devices'
+
+    def __init__(self, loop, pipe, protocol, waiter, extra):
+        super().__init__(loop, pipe, protocol, waiter, extra)
+        self._pending = bytearray()
+        self._blocked = False
+        self.set_write_buffer_limits()
+
+    def get_write_buffer_size(self):
+        return len(self._pending)
+
+    def get_write_buffer_limits(self):
+        return self._low, self._high
+
+    def set_write_buffer_limits(self, high=None, low=None):
+        if high is None:
+            high = 65536 if low is None else 4 * low
+        if low is None:
+            low = high // 4
+        if not high >= low >= 0:
+            raise ValueError('high (' + repr(high) + ') must be >= low (' + repr(low) + ') must be >= 0')
+        self._low, self._high = low, high
+        self._check_pressure()
+
+    def _check_pressure(self):
+        if not self._blocked and len(self._pending) > self._high:
+            self._blocked = True
+            method = 'pause_writing'
+        elif self._blocked and len(self._pending) <= self._low:
+            self._blocked = False
+            method = 'resume_writing'
+        else:
+            return
+        try:
+            getattr(self._protocol, method)()
+        except (SystemExit, KeyboardInterrupt):
+            raise
+        except BaseException as error:
+            self._loop.call_exception_handler({'message': 'protocol.' + method + '() failed',
+                                               'exception': error, 'protocol': self._protocol, 'transport': self})
+
+    def _read_ready(self):
+        # A readable write end signals a closed peer.
+        self._discard(BrokenPipeError() if self._pending else None)
+
+    def _discard(self, error):
+        if self._pending:
+            self._loop.remove_writer(self._fd)
+            self._pending.clear()
+        self._finish(error)
+
+    def write(self, data):
+        assert isinstance(data, (bytes, bytearray, memoryview)), repr(data)
+        if self._closing or not data:
+            return
+        if not self._pending:
+            try:
+                sent = os.write(self._fd, data)
+            except (BlockingIOError, InterruptedError):
+                sent = 0
+            except OSError as error:
+                self._finish(error)
+                return
+            with memoryview(data) as source, source.cast('B') as view:
+                if sent == len(view):
+                    return
+                self._pending.extend(view[sent:])
+            self._loop.add_writer(self._fd, self._flush)
+        else:
+            self._pending.extend(bytes(data))
+        self._check_pressure()
+
+    def _flush(self):
+        try:
+            n = os.write(self._fd, self._pending)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as error:
+            self._discard(error)
+            return
+        del self._pending[:n]
+        if not self._pending:
+            self._loop.remove_writer(self._fd)
+        self._check_pressure()
+        if self._closing and not self._pending:
+            self._finish()
+
+    def can_write_eof(self):
+        return True
+
+    def write_eof(self):
+        self._closing = True
+        if not self._pending:
+            self._finish()
+
+    def close(self):
+        self.write_eof()
+
+    def abort(self):
+        self._discard(None)

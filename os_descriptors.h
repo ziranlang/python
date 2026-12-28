@@ -429,6 +429,21 @@ static Value os_fd_call(Value op, Value args) {
   if (zx_equal(op, "open") || zx_equal(op, "access") || zx_equal(op, "truncate")) {
     return os_path_descriptor(op, args);
   }
+  if (zx_equal(op, "mkfifo") || zx_equal(op, "mknod")) {
+    int fifo = zx_equal(op, "mkfifo");
+    mode_t mode = (mode_t)os_default_int(second, fifo ? 0666 : 0600);
+    dev_t device =
+        fifo || zx_equal(third, zx_undefined()) ? 0 : os_unsigned(third, 0, 1);
+    Value dir = fifo ? third : fourth;
+    int dirfd = py_absent(dir) ? AT_FDCWD : wait_integer(dir);
+    char *name = path_name(first);
+    int result =
+        fifo ? mkfifoat(dirfd, name, mode) : mknodat(dirfd, name, mode, device);
+    int code = errno;
+    free(name);
+    /* CPython reports node creation failures without a filename. */
+    return result < 0 ? os_failure(code, zx_null()) : zx_null();
+  }
   if (zx_equal(op, "pipe") || zx_equal(op, "pipe2")) {
     int pair[2];
     int flags = zx_equal(op, "pipe") ? O_CLOEXEC : wait_integer(first);

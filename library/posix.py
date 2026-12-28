@@ -210,6 +210,8 @@ from os import (
     memfd_create,
     minor,
     mkdir,
+    mkfifo,
+    mknod,
     open,
     pathconf,
     pathconf_names,

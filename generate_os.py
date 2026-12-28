@@ -50,6 +50,7 @@ DESCRIPTORS = (
     'timerfd_create', 'timerfd_settime_ns', 'timerfd_gettime_ns',
     'timerfd_gettime', 'timerfd_settime', 'memfd_create',
     'pathconf', 'fpathconf', 'sysconf', 'confstr', 'ctermid', 'cpu_count', 'putenv', 'unsetenv',
+    'mkfifo', 'mknod',
 )
 
 

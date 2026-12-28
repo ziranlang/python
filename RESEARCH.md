@@ -503,3 +503,20 @@ checked CPython 3.13.5's public `os` and `posix` interfaces (PSF License 2)
 and the x86-64 glibc `bits/confname.h` and `bits/environments.h` ABI definitions
 (LGPL 2.1 or later). The generator derives fixed target data from public
 headers without importing libc implementation code. See [OS.md](OS.md).
+
+# Named pipes and filesystem nodes
+
+The ZX C99 `sys/stat.h` implementation already supplies `mkfifoat`, `mknodat`
+and `fstat` for file-backed descriptors. Python now delegates all three to
+that table, keeping path conversion, device integer validation and exceptions
+in the adapter. I checked the CPython 3.13.5 Linux `posix` signatures and
+compared the modes and errors on a local filesystem. The portable namespace
+supports regular files and FIFOs. It cannot create host device nodes.
+
+For `connect_read_pipe` and `connect_write_pipe` I compared the behavior of
+CPython 3.13.5 `Lib/asyncio/base_events.py`, `unix_events.py` and `transports.py`
+(PSF License Version 2). The Python adapter schedules connection, flow control,
+EOF and close callbacks on the existing selector. All data movement and
+readiness use ZX C99 pipe descriptors. The regression fills a named pipe until
+it would block and checks that pending writes retain their own bytes and drain
+before closing. Anonymous pipes still need C99 `fstat` metadata.

@@ -114,6 +114,7 @@ static Value os_descriptor(Value index, Value args) {
     return zx_call(OS_FS, "xattr", op, fields);
   }
   if (zx_equal(op, "open") || zx_equal(op, "access") || zx_equal(op, "memfd_create") ||
+      zx_equal(op, "mkfifo") || zx_equal(op, "mknod") ||
       (zx_equal(zx(sig->name), "truncate") && !zxv_is_number(zx_get(fields, 0)))) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
   }

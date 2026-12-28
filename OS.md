@@ -54,3 +54,8 @@ keys, decodes byte paths with surrogateescape and preserves empty components.
 `getenv`, `getenvb` and `get_exec_path` keep reading their initial mapping.
 The host process stays unchanged. Enumeration and mutation through
 `os.environ` remain separate work.
+
+`mkfifo` and `mknod` use the same image-local namespace as `open`, including
+its creation mask and directory descriptors. `fstat` follows a named FIFO's
+open endpoint even after unlinking it. The C99 layer reports `ENOTSUP` for
+anonymous pipe metadata and creation of special device nodes.

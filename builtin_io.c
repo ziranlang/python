@@ -408,6 +408,17 @@ static Value write_file(Value self, Value args) {
 
 /* Keep metadata and stream operations in this translation unit. The portable
  * namespace has one device, one user (uid/gid 0), and one directory root. */
+static Value stat_values(const struct stat *info) {
+  Value result =
+      zx_props("st_mode", info->st_mode, "st_dev", info->st_dev, "st_ino", info->st_ino,
+               "st_nlink", info->st_nlink, "st_uid", 0, "st_gid", 0, "st_size",
+               info->st_size, "st_atime", info->st_atime, "st_mtime", info->st_mtime,
+               "st_ctime", info->st_ctime);
+  zx_set(result, "accessed_ns", info->st_atim.tv_nsec);
+  zx_set(result, "modified_ns", info->st_mtim.tv_nsec);
+  return result;
+}
+
 static Value file_stat(__c_file *entry) {
   __c_file *f = __c_inode(entry);
   if (!f) {
@@ -415,13 +426,7 @@ static Value file_stat(__c_file *entry) {
   }
   struct stat info;
   __c_stat_file(f, &info);
-  Value result = zx_props("st_mode", info.st_mode, "st_dev", 1, "st_ino", info.st_ino,
-                          "st_nlink", info.st_nlink, "st_uid", 0, "st_gid", 0,
-                          "st_size", info.st_size, "st_atime", info.st_atime,
-                          "st_mtime", info.st_mtime, "st_ctime", info.st_ctime);
-  zx_set(result, "accessed_ns", info.st_atim.tv_nsec);
-  zx_set(result, "modified_ns", info.st_mtim.tv_nsec);
-  return result;
+  return stat_values(&info);
 }
 
 static Value filename(Value path) {
@@ -501,11 +506,11 @@ static Value filesystem(Value ignored, Value args) {
     return os_update_times(arg, other);
   }
   if (zx_equal(op, "fstat")) {
-    struct __c_description *d = __c_get_fd(wait_integer(arg));
-    if (!d || !d->file) {
-      return os_failure(d ? ENOTSUP : EBADF, zx_null());
+    struct stat info;
+    if (fstat(wait_integer(arg), &info)) {
+      return os_failure(errno, zx_null());
     }
-    return file_stat(d->file);
+    return stat_values(&info);
   }
   char *path = path_name(arg);
   int real = zx_equal(op, "realpath"),

@@ -67,6 +67,8 @@ static const OsSignature descriptor_signatures[] = {
     {"cpu_count", 0, 0, 0, {NULL}},
     {"putenv", 2, 2, 0, {NULL}},
     {"unsetenv", 1, 1, 0, {NULL}},
+    {"mkfifo", 1, 2, 3, {"path", "mode", "dir_fd"}},
+    {"mknod", 1, 3, 4, {"path", "mode", "device", "dir_fd"}},
 };
 
 static Value os_confstr(int key) {
@@ -489,6 +491,8 @@ static void zx_module_init(void) {
   zxv_export("cpu_count", zxv_bind(os_descriptor, zx(59)));
   zxv_export("putenv", zxv_bind(os_descriptor, zx(60)));
   zxv_export("unsetenv", zxv_bind(os_descriptor, zx(61)));
+  zxv_export("mkfifo", zxv_bind(os_descriptor, zx(62)));
+  zxv_export("mknod", zxv_bind(os_descriptor, zx(63)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);
