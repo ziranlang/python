@@ -199,6 +199,8 @@
     "library/unittest/mock.py",
     "library/weakref.py",
     "library/http/__init__.py",
+    "library/http/client.py",
+    "library/_xmlrpc_transport.py",
     "library/_compression.py",
     "library/_markupbase.py",
     "library/_pylong.py",

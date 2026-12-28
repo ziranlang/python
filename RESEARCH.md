@@ -636,3 +636,17 @@ Python printable-character table for Unicode strings. The exception registry
 imports that table by its fixed sibling path. This keeps implicitly linked
 scripts eligible for image reuse without changing the compiler's checks for
 package resolution or changes to source files.
+
+XML-RPC transports and proxies follow the installed CPython 3.13.5
+`Lib/xmlrpc/client.py` and `Lib/http/client.py` under the PSF license.
+The adapter uses the existing XML-RPC codec, urllib parser, Base64 and gzip
+implementations. The HTTP connection operations needed by XML-RPC use
+`ziran/http/text` and its C99 `executeBinary` service, as the requests package
+uses the underlying binary client. No socket or TLS engine is duplicated.
+The provider owns content length, accepted compression and response decoding.
+It reports status codes without reason phrases, so the adapter uses HTTPStatus
+for standard phrases. Its transfer limits and header rules apply, including
+browser restrictions on User-Agent. Custom TLS contexts are unsupported.
+The loopback test compares real HTTP POST requests with CPython, while the
+portable programs check proxy dispatch, connection reuse, local transport
+hooks, fault handling and compressed streams without requiring a network.
