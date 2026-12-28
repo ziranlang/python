@@ -182,6 +182,8 @@
     "library/email/errors.py",
     "library/email/header.py",
     "library/email/quoprimime.py",
+    "library/ftplib.py",
+    "library/imaplib.py",
     "library/traceback.py",
     "library/unittest/__init__.py",
     "library/unittest/_log.py",

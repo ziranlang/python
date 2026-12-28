@@ -616,3 +616,20 @@ host I/O is needed for data URLs. The local handlers expose the MIME fields
 they produce. They do not implement a general email parser. Network handlers,
 TLS contexts, automatic proxy discovery and redirects remain open. The shared
 HTTP transport used by `requests` has different response and error semantics.
+
+# FTP and IMAP replies
+
+The reference was the installed CPython 3.13.5 `ftplib.py` and `imaplib.py`
+under the [PSF license](LICENSE-CPython.txt). The Python library adapters
+use the existing `python-re` and `text` C99 matcher for byte and text
+patterns, `calendar.timegm` for civil dates, `time.localtime` for local
+conversion and `datetime` for formatting aware timestamps. The HTTP module
+has no FTP or IMAP reply parser. No network provider or additional regex
+engine is required to parse already received replies. FTP transfer sizes,
+passive endpoints and quoted paths and IMAP tags, flags and internal dates
+are tested separately from network sessions. Neither module implements a
+network client yet.
+
+The same C99 literal formatter now quotes `OSError` filenames and regex
+captures, including non-UTF-8 byte sequences. It continues to use the
+Python printable-character table for Unicode strings.
