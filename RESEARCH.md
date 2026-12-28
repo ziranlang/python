@@ -650,3 +650,15 @@ browser restrictions on User-Agent. Custom TLS contexts are unsupported.
 The loopback test compares real HTTP POST requests with CPython, while the
 portable programs check proxy dispatch, connection reuse, local transport
 hooks, fault handling and compressed streams without requiring a network.
+
+## Coroutine function inspection
+
+The predicates follow CPython 3.13.5 `Lib/inspect.py` and
+`Lib/asyncio/coroutines.py` under the PSF license. They use the linked code
+object's `CO_COROUTINE` bit, the existing `types` and `functools.partial`
+classes and separate identity markers for the two marking conventions.
+Separately compiled async functions and the deferred C99 `sleep` operation
+carry the coroutine flag on their callable. Inspecting a function never
+starts its body or schedules a timer. The asyncio adapter shares the
+program's `inspect` module so marking a synchronous wrapper affects both
+predicates. The library does not implement `functools.partialmethod`.

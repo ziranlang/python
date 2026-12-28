@@ -25,7 +25,7 @@ export declare function create_task(...args: any[]): any;
 
 export declare function gather(...args: any[]): any;
 
-export declare function sleep(...args: any[]): any;
+export declare function sleep(...arg0: any[]): any;
 
 export declare function run(...args: any[]): any;
 

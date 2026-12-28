@@ -960,7 +960,11 @@ static void zx_module_init(void) {
   zxv_export("register_future", zxv_bind(register_future, loop));
   zx_set(loop, "create_task", zxv_bind(create_task, loop));
   zxv_export("run", zxv_bind(run_main, loop));
-  zxv_export("sleep", zxv_bind(sleep_for, loop));
+  /* sleep_for creates a deferred coroutine. No timer starts during inspection. */
+  zxv_type_source("export declare function sleep(...args: any[]): any;\n");
+  Value sleep = zxv_bind(sleep_for, loop);
+  zx_set(sleep, "$pythonCoroutine", zx_bool(1));
+  zxv_export("sleep", sleep);
   zxv_export("gather", zxv_bind(gather, loop));
   zxv_export("create_task", zxv_bind(create_task, loop));
   zxv_export("create_future", zxv_bind(create_future, loop));
