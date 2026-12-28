@@ -263,6 +263,7 @@
     "library/_asyncio_events.py",
     "library/_socket.py",
     "library/socket.py",
+    "library/socketserver.py",
     "library/tempfile.py",
     "library/warnings.py"
   ]

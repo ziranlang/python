@@ -736,3 +736,21 @@ C99 provider supports abstract Unix addresses, but it rejects filesystem
 socket paths with `ENOTSUP`. This prevents LMTP connections by pathname.
 Internet connections, DNS greeting lookup, timed connect, TLS and SMTP
 login remain unsupported. No test sends messages to an external service.
+
+# Synchronous local request handlers
+
+`library/socketserver.py` adapts the synchronous server and handler classes
+from CPython 3.13.5 `Lib/socketserver.py` under [the PSF license](LICENSE-CPython.txt).
+The shared C99 socket provider already implements abstract Unix stream and
+datagram addresses, `accept`, `recvfrom`, `sendto` and descriptor readiness.
+`selectors.PollSelector` supplies the wait for one request. `socket.makefile`
+and `io.BytesIO` supply the stream and datagram buffers. Python owns request
+validation, dispatch, cleanup and the exception hooks. Each datagram read is
+bounded by `max_packet_size`. Stream writes use `sendall` unless the handler
+requests file buffering.
+
+The synchronous tests bind private addresses with `bind(b'')` and check
+round trips, timeouts, rejected clients and failed handlers. Internet and
+filesystem addresses, per-connection timeouts, TCP options and concurrent
+serving with threads or processes are unsupported. `serve_forever` and its
+cross-thread `shutdown` handshake require thread synchronization.
