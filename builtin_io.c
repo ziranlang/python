@@ -337,6 +337,16 @@ static Value readline_file(Value self, Value args) {
   return read_data(self, args, 1);
 }
 
+static Value next_file_line(Value self, Value args) {
+  check_arity(args, 0, 0);
+  Value line = readline_file(self, args);
+  if (!zx_length(line)) {
+    Value types = zxv_import("./exceptions.c", "types");
+    zxv_throw(zxv_call(zx_get(types, "StopIteration"), zx_array()));
+  }
+  return line;
+}
+
 /* UTF-8 encodes every scalar value. Only isolated surrogates require an
  * escape. Keep the input character count separate from the encoded length. */
 static Value escape_output(Value value, int *characters) {
@@ -859,6 +869,8 @@ static Value open_file(Value from_os, Value args) {
   zx_set(self, "truncate", zxv_bind(truncate_file, self));
   zx_set(self, "flush", zxv_bind(flush_file, self));
   zx_set(self, "close", zxv_bind(close_file, self));
+  zx_set(self, "__iter__", zxv_bind(enter_file, self));
+  zx_set(self, "__next__", zxv_bind(next_file_line, self));
   zx_set(self, "__enter__", zxv_bind(enter_file, self));
   zx_set(self, "__exit__", zxv_bind(exit_file, self));
   return self;
