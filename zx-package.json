@@ -240,6 +240,7 @@
     "library/sre_constants.py",
     "library/sre_parse.py",
     "library/marshal.py",
+    "library/zipimport.py",
     "library/pstats.py",
     "library/platform.py",
     "library/this.py",

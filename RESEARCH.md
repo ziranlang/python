@@ -688,3 +688,13 @@ third-party parser plugins is unsupported. The locator holds the parser
 through a normal reference in the tracing collector. The adapter omits the
 upstream command-line demos and optional probes for earlier Expat versions.
 External general entities remain disabled by default.
+
+# Python modules in ZIP archives
+
+`library/zipimport.py` adapts CPython 3.13.5 `Lib/zipimport.py` under the
+PSF license in `LICENSE-CPython.txt`. The existing Python `zipfile` adapter
+reads the central directory, stored members and compressed members using
+shared zlib support. This keeps file access and decompression in the existing
+implementations. Python code handles module precedence, resource paths and
+cache invalidation. It does not execute archive members or load CPython
+bytecode.
