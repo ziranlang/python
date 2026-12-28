@@ -672,3 +672,19 @@ carry the coroutine flag on their callable. Inspecting a function never
 starts its body or schedules a timer. The asyncio adapter shares the
 program's `inspect` module so marking a synchronous wrapper affects both
 predicates. The library does not implement `functools.partialmethod`.
+
+# SAX event processing
+
+`library/xml/sax` adapts the six modules in CPython 3.13.5 `Lib/xml/sax`
+under the PSF license in `LICENSE-CPython.txt`. Ziran's existing portable
+`xml.parsers.expat` parser already tracks input, decodes UTF-8, expands
+namespaces and dispatches XML events. The Python driver converts those
+callbacks into SAX events, shares the standard attribute and error classes,
+and uses the existing stream and URL handlers. No additional C parser,
+native Python extension or host XML library is required.
+
+The portable image links the Expat driver statically. Runtime discovery of
+third-party parser plugins is unsupported. The locator holds the parser
+through a normal reference in the tracing collector. The adapter omits the
+upstream command-line demos and optional probes for earlier Expat versions.
+External general entities remain disabled by default.
