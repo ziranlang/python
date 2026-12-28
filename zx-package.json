@@ -214,6 +214,7 @@
     "library/sre_compile.py",
     "library/sre_constants.py",
     "library/sre_parse.py",
+    "library/marshal.py",
     "library/netrc.py",
     "library/posix.py",
     "library/select.py",

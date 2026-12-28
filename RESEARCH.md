@@ -385,3 +385,22 @@ The parser uses explicit slicing and iteration for ZX sequence objects.
 | `_parser.py` | `c7a6c80b3b448f50684c320265a7b5efb5d0b1daf0a36fb5dee8dd83628359d7` |
 | `_compiler.py` | `83537237a82294d084d40abaa42e86149be33eef338a5ef028a7fd2fad0dafd5` |
 | `_casefix.py` | `1b12d9136f23db6c3f6f26053fefc15ca964b886838c7b9c1fabf8d2efc1e5c8` |
+
+# Python marshal data records
+
+`library/marshal.py` implements the data formats emitted by the installed
+CPython 3.13.5 `marshal` module (PSF License Version 2). The reference was
+queried for versioned byte streams, type markers, shared objects, numeric
+boundaries and errors. No CPython source was incorporated. The Python
+adapter uses the C99 struct and codec modules for fixed-width numbers and
+UTF-8, including the registered `surrogatepass` callback. Pickle uses a
+different instruction format and object construction model.
+
+Formats 0–2 use inline values. Formats 3 and 4 carry object references.
+ZX records all eligible values because it has no CPython reference counts.
+It writes ordinary strings and reads both ordinary and interned strings.
+Those choices can change bytes without changing the decoded graph. The
+reader resolves references to mutable containers and tuple cycles through
+lists and dictionaries. A direct reference to an unfinished immutable
+object cannot be represented. CPython code objects are unsupported. Use
+only with trusted data, as with CPython's marshal module.
