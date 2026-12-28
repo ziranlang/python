@@ -582,3 +582,14 @@ The existing Python I/O module owns text encoding, line buffering and raw
 stream operations. The adapter passes each message to the caller's log
 callback, preserving embedded NULs in modified UTF-8. The callback tests
 exercise the Python stream contract independently of Apple device logging.
+
+# Process resource limits and usage
+
+`library/resource.py` follows the Linux CPython 3.13.5 `resource` module
+(PSF License Version 2). The reference supplies the constant values, tuple
+layout and error behavior. `os_resource.h` reuses the SDK's C99
+`sys/resource.h` and its host accounting provider. Limit pairs travel through
+`prlimit64` so unlimited values and wide limits survive the portable ABI.
+Updates use the image's existing descriptor table and never change the
+runner's own limits. The provider can change `RLIMIT_NOFILE` for the current
+image. It cannot change other process limits or inspect arbitrary processes.

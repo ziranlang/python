@@ -410,6 +410,10 @@ export declare const DirEntry: any;
 
 export declare function _stat_records(...args: any[]): any;
 
+export declare function _getrusage(...args: any[]): any;
+
+export declare function _prlimit(...args: any[]): any;
+
 export declare function _recvfrom(...args: any[]): any;
 
 export declare function _sendto(...args: any[]): any;

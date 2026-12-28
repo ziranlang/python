@@ -297,6 +297,7 @@ static Value os_unsigned_value(uint64_t number) {
 }
 
 #include "os_linux.h"
+#include "os_resource.h"
 #include "os_xattr.h"
 #include "os_timer.h"
 #include "os_select.h"
@@ -363,6 +364,12 @@ static Value os_path_limit(Value path, int fd, int key) {
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
+  if (zx_equal(op, "prlimit")) {
+    return os_prlimit(first, second, third);
+  }
+  if (zx_equal(op, "getrusage")) {
+    return os_getrusage(first);
+  }
   if (zx_equal(op, "getpid")) {
     return os_checked(getpid(), 1);
   }

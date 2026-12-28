@@ -410,6 +410,8 @@ static void zx_module_init(void) {
   zxv_export("_getpeername", zxv_bind(os_file_control, zx("getpeername")));
   zxv_export("_sendto", zxv_bind(os_file_control, zx("sendto")));
   zxv_export("_recvfrom", zxv_bind(os_file_control, zx("recvfrom")));
+  zxv_export("_prlimit", zxv_bind(os_file_control, zx("prlimit")));
+  zxv_export("_getrusage", zxv_bind(os_file_control, zx("getrusage")));
   zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));
   zxv_export("DirEntry", os_entry_class());
   zxv_export("getenv", zxv_bind(os_getenv, zx("getenv")));

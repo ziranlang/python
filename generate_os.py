@@ -236,7 +236,7 @@ def source():
     for op in ('fcntl', 'flock', 'select', 'poll', 'epoll_create', 'epoll_ctl', 'epoll_wait',
                'socket', 'socketpair', 'getsockopt', 'setsockopt', 'shutdown', 'send', 'recv',
                'bind', 'connect', 'listen', 'accept', 'getsockname', 'getpeername',
-               'sendto', 'recvfrom'):
+               'sendto', 'recvfrom', 'prlimit', 'getrusage'):
         lines.append(f'  zxv_export("_{op}", zxv_bind(os_file_control, zx("{op}")));')
     lines.append('  zxv_export("_stat_records", zxv_bind(os_stat_records, zx_null()));')
     lines.append('  zxv_export("DirEntry", os_entry_class());')

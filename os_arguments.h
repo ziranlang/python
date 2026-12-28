@@ -1,4 +1,5 @@
-/* The fcntl, select and socket adapters supply the positional signature and defaults.
+/* The fcntl, resource, select and socket adapters supply the positional signature and
+ * defaults.
  */
 static Value os_file_control(Value op, Value args) {
   return zx_call(OS_FS, "descriptor", op, args);
