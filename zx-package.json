@@ -206,6 +206,7 @@
     "library/_ucd_data.py",
     "library/unicodedata.py",
     "library/stringprep.py",
+    "library/_apple_support.py",
     "library/_colorize.py",
     "library/_sitebuiltins.py",
     "library/_sre.py",

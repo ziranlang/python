@@ -572,3 +572,13 @@ identity, scheduler, resource and machine providers. The adapter handles
 Python arguments, return types and exceptions. ID triples and supplementary
 groups preserve their order. CPU numbers refer to the calling process's
 allowed mask, which can be sparse and differ from the online processor count.
+
+# Apple system log streams
+
+`library/_apple_support.py` adapts CPython 3.13.5 `Lib/_apple_support.py`
+(PSF License Version 2, see `LICENSE-CPython.txt`, source SHA-256
+`3bde7533b66dafa0c755c92bf09b30932a723ca58905a3fac670d53e3149f47b`).
+The existing Python I/O module owns text encoding, line buffering and raw
+stream operations. The adapter passes each message to the caller's log
+callback, preserving embedded NULs in modified UTF-8. The callback tests
+exercise the Python stream contract independently of Apple device logging.
