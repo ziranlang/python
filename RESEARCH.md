@@ -698,3 +698,14 @@ shared zlib support. This keeps file access and decompression in the existing
 implementations. Python code handles module precedence, resource paths and
 cache invalidation. It does not execute archive members or load CPython
 bytecode.
+
+# Python package discovery
+
+`library/pkgutil.py` adapts CPython 3.13.5 `Lib/pkgutil.py` under the PSF
+license in `LICENSE-CPython.txt`. Existing `os` and file adapters handle
+directory and line access. The same ZIP directory cache serves `zipimport`
+and package enumeration. Python code handles package precedence, namespace
+paths and name resolution through the linked `importlib` module. Extension
+suffixes follow the CPython 3.13 Linux x86-64 reference. Discovery does not
+load shared libraries or execute unlinked source files. The path finders
+cover directories and ZIP archives. Custom import hooks are unsupported.
