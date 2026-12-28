@@ -153,6 +153,7 @@ static Value read_item(Value self, Value args) {
 }
 
 static Value write_slice(Value self, Value key, Value source);
+static Value write_array_slice(Value self, Value key, Value source);
 
 static Value write_item(Value self, Value args) {
   length(self);
@@ -160,9 +161,11 @@ static Value write_item(Value self, Value args) {
     py_throw("TypeError", "cannot modify read-only memory");
   }
   Value key = zx_get(args, 0);
-  if (zx_truth(zx_get(self, "$view")) && !py_absent(key) &&
-      zx_truth(zx_get(key, "$slice"))) {
-    return write_slice(self, key, zx_get(args, 1));
+  if (!py_absent(key) && zx_truth(zx_get(key, "$slice"))) {
+    if (zx_truth(zx_get(self, "$view"))) {
+      return write_slice(self, key, zx_get(args, 1));
+    }
+    return write_array_slice(self, key, zx_get(args, 1));
   }
   int at = position(self, key, 1);
   Value data = zx_get(self, "$data"), codec = zx_get(self, "$codec"),
@@ -338,6 +341,81 @@ static Value erase_bytes(Value self, Value args) {
   }
   zx_set(self, "$data", kept);
   zx_set(self, "$count", zx_length(kept));
+  return zx_null();
+}
+
+/* Materialize the right hand side first. It may alias the target, and a
+ * bad byte or an exception from an iterator must leave the target intact. */
+static Value replacement_bytes(Value source) {
+  if (py_is_bytes(source)) {
+    return source;
+  }
+  if (!py_absent(source) && zx_truth(zx_get(source, "$buffer"))) {
+    return snapshot(source, zx_array());
+  }
+  if (zxv_is_string(source) || is_index(source)) {
+    py_throw("TypeError",
+             "can assign only bytes, buffers, or iterables of ints in range(0, 256)");
+  }
+  if (py_absent(source) ||
+      (!zxv_is_array(source) && !py_is_map(source) &&
+       py_absent(zx_get(source, "__iter__")) && py_absent(zx_get(source, "next")) &&
+       py_absent(zx_get(source, "forEach")) && py_absent(zx_get(source, "length")))) {
+    py_throw_val("TypeError", zx_join("cannot convert '", py_type_name(source),
+                                      "' object to bytearray"));
+  }
+  Value bytes = py_to_array(source);
+  for (int i = 0; i < zx_length(bytes); i++) {
+    Value item = zx_get(bytes, i);
+    if (!is_index(item)) {
+      py_throw_val("TypeError",
+                   zx_join("'", py_type_name(item),
+                           "' object cannot be interpreted as an integer"));
+    }
+    long long b = py_slice_integer(item);
+    if (b < 0 || b > 255) {
+      py_throw("ValueError", "byte must be in range(0, 256)");
+    }
+    zx_set(bytes, i, zx(b));
+  }
+  return bytes;
+}
+
+static Value write_array_slice(Value self, Value key, Value source) {
+  Value bytes = replacement_bytes(source);
+  int count = zx_length(bytes);
+  if (!count) {
+    return erase_bytes(self, zx_list(key));
+  }
+  int n = length(self);
+  Value bounds =
+      zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
+  ZxRange range = py_slice_plan(bounds, n);
+  Value data = zx_get(self, "$data");
+  if (count == range.count) {
+    /* Keep the same storage so every outstanding view sees the write. */
+    for (int i = 0; i < count; i++) {
+      zx_set(data, (int)(range.first + i * range.step), zx_get(bytes, i));
+    }
+    return zx_null();
+  }
+  if (range.step != 1) {
+    py_throw_val("ValueError",
+                 zx_join("attempt to assign bytes of size ", py_digits(count),
+                         " to extended slice of size ", py_digits(range.count)));
+  }
+  if (zx_truth(zx_get(self, "$exports"))) {
+    py_throw("BufferError", "Existing exports of data: object cannot be re-sized");
+  }
+  Value result = zxv_range(data, 0, range.first);
+  for (int i = 0; i < count; i++) {
+    zxv_append(result, zx_get(bytes, i));
+  }
+  for (int i = range.first + range.count; i < n; i++) {
+    zxv_append(result, zx_get(data, i));
+  }
+  zx_set(self, "$data", result);
+  zx_set(self, "$count", zx_length(result));
   return zx_null();
 }
 
