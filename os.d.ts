@@ -172,6 +172,9 @@ export declare const devnull: string;
 export declare const defpath: string;
 export declare const curdir: string;
 export declare const altsep: any;
+
+export declare function _attach_environment(...args: any[]): any;
+
 export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;

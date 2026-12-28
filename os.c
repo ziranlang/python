@@ -563,6 +563,7 @@ static void zx_module_init(void) {
       os_config_names(sysconf_names, sizeof sysconf_names / sizeof *sysconf_names);
   zxv_export("sysconf_names", os_sysconf_names);
   os_environment_snapshot = zxv_new_map(zx_array());
+  zxv_export("_attach_environment", zxv_bind(os_attach_environment, zx_null()));
   zxv_export("altsep", zx_null());
   zxv_export("curdir", zx("."));
   zxv_export("defpath", zx(OS_DEFPATH));

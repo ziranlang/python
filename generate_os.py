@@ -263,6 +263,7 @@ def source():
         lines += [f'  os_{name} =', f'      {factory};',
                   f'  zxv_export("{name}", os_{name});']
     lines.append('  os_environment_snapshot = zxv_new_map(zx_array());')
+    lines.append('  zxv_export("_attach_environment", zxv_bind(os_attach_environment, zx_null()));')
     for name in PATH:
         value = getattr(os, name)
         expr = 'zx_null()' if value is None else f'zx({json.dumps(value)})'

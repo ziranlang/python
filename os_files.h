@@ -102,10 +102,22 @@ static Value os_env_arguments(Value op, Value args, Value *missing) {
 /* Direct putenv/unsetenv calls bypass Python's mapping. Preserve each key
  * before its first mutation, including a previously absent value. */
 static Value os_environment_snapshot;
+static int os_environment_attached;
+
+/* When _Environ is linked, both views own one complete snapshot from the
+ * process provider. An absent key then means deleted or never inherited. */
+static Value os_attach_environment(Value unused, Value args) {
+  (void)unused;
+  os_environment_snapshot = zx_get(args, 0);
+  os_environment_attached = 1;
+  return zx_null();
+}
 
 static Value os_environment_entry(Value key) {
   Value saved = zx_method(os_environment_snapshot, "get", key);
-  return zx_equal(saved, zx_undefined()) ? zx_call(OS_FS, "env", key) : saved;
+  return !os_environment_attached && zx_equal(saved, zx_undefined())
+             ? zx_call(OS_FS, "env", key)
+             : saved;
 }
 
 static Value os_env_operand(Value arg) {
@@ -130,7 +142,8 @@ static Value os_change_environment(Value op, Value fields) {
   if (put && zx_number(zx_method(key, "indexOf", "=")) >= 0) {
     py_throw("ValueError", "illegal environment variable name");
   }
-  if (!zx_truth(zx_method(os_environment_snapshot, "has", key))) {
+  if (!os_environment_attached &&
+      !zx_truth(zx_method(os_environment_snapshot, "has", key))) {
     zx_method(os_environment_snapshot, "set", key, zx_call(OS_FS, "env", key));
   }
   return zx_call(OS_FS, "descriptor", op, zx_list(key, value));
