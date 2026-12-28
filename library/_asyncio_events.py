@@ -6,11 +6,11 @@ returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
 from asyncio import Future, SendfileNotAvailableError, ensure_future, get_running_loop as _task_loop
-from asyncio import DatagramTransport, ReadTransport, WriteTransport
+from asyncio import BaseTransport, BufferedProtocol, DatagramTransport, ReadTransport, Transport, WriteTransport
 from collections import deque
 from heapq import heappop, heappush
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
-from socket import (AF_UNIX, SOCK_DGRAM, SOCK_STREAM, SOL_SOCKET, SO_BROADCAST,
+from socket import (AF_UNIX, SHUT_WR, SOCK_DGRAM, SOCK_STREAM, SOL_SOCKET, SO_BROADCAST,
                     SO_REUSEPORT, socket, socketpair)
 from time import monotonic
 import os
@@ -42,6 +42,41 @@ class BaseEventLoop(AbstractEventLoop):
 
     def create_future(self):
         return Future(loop=self)
+
+    async def create_connection(self, protocol_factory, host=None, port=None, *, ssl=None,
+                                family=0, proto=0, flags=0, sock=None, local_addr=None,
+                                server_hostname=None, ssl_handshake_timeout=None,
+                                ssl_shutdown_timeout=None, happy_eyeballs_delay=None,
+                                interleave=None, all_errors=False):
+        if ssl and server_hostname is None and not host:
+            raise ValueError('You must set server_hostname when using ssl without a host')
+        _check_stream_options(ssl, server_hostname, ssl_handshake_timeout, ssl_shutdown_timeout)
+        if host is not None or port is not None:
+            if sock is not None:
+                raise ValueError('host/port and sock can not be specified at the same time')
+            raise NotImplementedError('Internet sockets are unavailable')
+        if sock is None:
+            raise ValueError('host and port was not specified and no sock specified')
+        return await self._connect_stream(protocol_factory, sock)
+
+    async def connect_accepted_socket(self, protocol_factory, sock, *, ssl=None,
+                                      ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        if sock.type != SOCK_STREAM:
+            raise ValueError('A Stream Socket was expected, got ' + repr(sock))
+        _check_stream_options(ssl, None, ssl_handshake_timeout, ssl_shutdown_timeout)
+        return await self._connect_stream(protocol_factory, sock)
+
+    async def _connect_stream(self, factory, sock):
+        if sock.type != SOCK_STREAM:
+            raise ValueError('A Stream Socket was expected, got ' + repr(sock))
+        sock.setblocking(False)
+        protocol = factory()
+        waiter = self.create_future()
+        transport = self._make_socket_transport(sock, protocol, waiter)
+        return await self._connected_transport(transport, protocol, waiter)
+
+    def _make_socket_transport(self, sock, protocol, waiter=None, *, extra=None, server=None):
+        raise NotImplementedError()
 
     async def create_datagram_endpoint(self, protocol_factory, local_addr=None, remote_addr=None, *,
                                        family=0, proto=0, flags=0, reuse_port=None,
@@ -127,6 +162,13 @@ class BaseEventLoop(AbstractEventLoop):
             transport.close()
             raise
         return transport, protocol
+
+    async def sendfile(self, transport, file, offset=0, count=None, *, fallback=True):
+        if transport.is_closing():
+            raise RuntimeError('Transport is closing')
+        if not isinstance(transport, _Stream):
+            raise RuntimeError('sendfile is not supported for transport ' + repr(transport))
+        return await transport._sendfile(self, file, offset, count)
 
     async def sock_sendfile(self, sock, file, offset=0, count=None, *, fallback=True):
         if self._debug and sock.gettimeout() != 0:
@@ -337,6 +379,33 @@ class SelectorEventLoop(BaseEventLoop):
                 self._csock.close()
             self._selector.close()
             raise
+
+    async def create_unix_connection(self, protocol_factory, path=None, *, ssl=None,
+                                     sock=None, server_hostname=None, ssl_handshake_timeout=None,
+                                     ssl_shutdown_timeout=None):
+        if ssl and server_hostname is None:
+            raise ValueError('you have to pass server_hostname when using ssl')
+        _check_stream_options(ssl, server_hostname, ssl_handshake_timeout, ssl_shutdown_timeout)
+        if path is None:
+            if sock is None:
+                raise ValueError('no path and sock were specified')
+            if sock.family != AF_UNIX or sock.type != SOCK_STREAM:
+                raise ValueError('A UNIX Domain Stream Socket was expected, got ' + repr(sock))
+            return await self._connect_stream(protocol_factory, sock)
+        if sock is not None:
+            raise ValueError('path and sock can not be specified at the same time')
+        address = os.fspath(path)
+        sock = socket(AF_UNIX, SOCK_STREAM)
+        try:
+            sock.setblocking(False)
+            await self.sock_connect(sock, address)
+            return await self._connect_stream(protocol_factory, sock)
+        except BaseException:
+            sock.close()
+            raise
+
+    def _make_socket_transport(self, sock, protocol, waiter=None, *, extra=None, server=None):
+        return _Stream(self, sock, protocol, waiter, extra)
 
     def _make_datagram_transport(self, sock, protocol, address=None, waiter=None, extra=None):
         return _Datagrams(self, sock, protocol, address, waiter, extra)
@@ -627,7 +696,7 @@ def set_event_loop(loop):
 Future._get_loop = get_event_loop
 
 
-class _SelectorTransport:
+class _SelectorTransport(BaseTransport):
     def _start(self, loop, resource, protocol, waiter, watch=True):
         self._loop = loop
         self._protocol = protocol
@@ -686,9 +755,7 @@ class _Pipe(_SelectorTransport):
         self._start(loop, pipe, protocol, waiter, watch)
 
 
-class _ReadPipe(_Pipe, ReadTransport):
-    _invalid = 'Pipe transport is for pipes/sockets only.'
-
+class _ReadControl:
     def is_reading(self):
         return not self._closing and not self._paused
 
@@ -701,6 +768,10 @@ class _ReadPipe(_Pipe, ReadTransport):
         if self._paused and not self._closing:
             self._paused = False
             self._watch_read()
+
+
+class _ReadPipe(_ReadControl, _Pipe, ReadTransport):
+    _invalid = 'Pipe transport is for pipes/sockets only.'
 
     def _read_ready(self):
         try:
@@ -851,8 +922,19 @@ class _TransportSocket:
             raise ValueError('settimeout(): only 0 timeout is allowed on transport sockets')
 
 
-class _Datagrams(_FlowControl, _SelectorTransport, DatagramTransport):
-    def __init__(self, loop, sock, protocol, address, waiter, extra):
+def _check_stream_options(ssl, hostname, handshake, shutdown):
+    if ssl:
+        raise NotImplementedError('TLS transports are unavailable')
+    if hostname is not None:
+        raise ValueError('server_hostname is only meaningful with ssl')
+    if handshake is not None:
+        raise ValueError('ssl_handshake_timeout is only meaningful with ssl')
+    if shutdown is not None:
+        raise ValueError('ssl_shutdown_timeout is only meaningful with ssl')
+
+
+class _SocketTransport(_FlowControl, _SelectorTransport):
+    def _socket_info(self, sock, extra):
         self._extra = {} if extra is None else extra
         self._extra['socket'] = _TransportSocket(sock)
         self._extra['sockname'] = sock.getsockname()
@@ -861,6 +943,147 @@ class _Datagrams(_FlowControl, _SelectorTransport, DatagramTransport):
         except OSError:
             peer = None
         self._extra['peername'] = peer
+
+
+class _Stream(_ReadControl, _SocketTransport, Transport):
+    def __init__(self, loop, sock, protocol, waiter, extra):
+        self._socket_info(sock, extra)
+        self._empty_waiter = None
+        self._eof = False
+        self._queue = deque()
+        self._size = 0
+        self._init_limits()
+        self._start(loop, sock, protocol, waiter)
+
+    def _read_ready(self):
+        if not self.is_reading():
+            return
+        protocol = self._protocol
+        buffered = isinstance(protocol, BufferedProtocol)
+        try:
+            if buffered:
+                buffer = protocol.get_buffer(-1)
+                if not len(buffer):
+                    raise RuntimeError('get_buffer() returned an empty buffer')
+            try:
+                data = self._io.recv_into(buffer) if buffered else self._io.recv(256 * 1024)
+            except (BlockingIOError, InterruptedError):
+                return
+            if not data:
+                if protocol.eof_received():
+                    self._loop.remove_reader(self._fd)
+                else:
+                    self.close()
+            elif buffered:
+                protocol.buffer_updated(data)
+            else:
+                protocol.data_received(data)
+        except (SystemExit, KeyboardInterrupt):
+            raise
+        except BaseException as error:
+            self._discard(error)
+
+    def get_write_buffer_size(self):
+        return self._size
+
+    async def _sendfile(self, loop, file, offset, count):
+        if self._empty_waiter is not None:
+            raise RuntimeError('Empty waiter is already set')
+        reading = self.is_reading()
+        self.pause_reading()
+        self._empty_waiter = loop.create_future()
+        try:
+            # Never let the descriptor transfer overtake buffered writes.
+            if self._queue:
+                await self._empty_waiter
+            return await loop.sock_sendfile(self._io, file, offset, count, fallback=False)
+        finally:
+            self._empty_waiter = None
+            if reading:
+                self.resume_reading()
+
+    def write(self, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError('data argument must be a bytes-like object, not ' + repr(type(data).__name__))
+        if self._eof:
+            raise RuntimeError('Cannot call write() after write_eof()')
+        if self._empty_waiter is not None:
+            raise RuntimeError('unable to write; sendfile is in progress')
+        if self._closing or not data:
+            return
+        view = memoryview(data).cast('B')
+        self._queue.append(view)
+        self._size += len(view)
+        if len(self._queue) == 1:
+            self._flush()
+            if self._queue:
+                self._loop.add_writer(self._fd, self._flush)
+        self._check_pressure()
+
+    def writelines(self, list_of_data):
+        if self._eof:
+            raise RuntimeError('Cannot call writelines() after write_eof()')
+        if self._empty_waiter is not None:
+            raise RuntimeError('unable to writelines; sendfile is in progress')
+        self.write(b''.join(list_of_data))
+
+    def _flush(self):
+        while self._queue:
+            view = self._queue[0]
+            try:
+                sent = self._io.send(view)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError as error:
+                self._discard(error)
+                return
+            self._size -= sent
+            self._queue.popleft()
+            if sent < len(view):
+                self._queue.appendleft(view[sent:])
+                break
+        self._check_pressure()
+        if not self._queue and not self._finished:
+            self._loop.remove_writer(self._fd)
+            if self._empty_waiter is not None and not self._empty_waiter.done():
+                self._empty_waiter.set_result(None)
+            if self._closing:
+                self._finish()
+            elif self._eof:
+                self._io.shutdown(SHUT_WR)
+
+    def can_write_eof(self):
+        return True
+
+    def write_eof(self):
+        if not self._closing and not self._eof:
+            self._eof = True
+            if not self._queue:
+                self._io.shutdown(SHUT_WR)
+
+    def close(self):
+        if not self._closing:
+            self._closing = True
+            self._loop.remove_reader(self._fd)
+            if not self._queue:
+                self._finish()
+
+    def _discard(self, error):
+        if self._empty_waiter is not None and not self._empty_waiter.done():
+            self._empty_waiter.set_exception(error or ConnectionError('Connection is closed by peer'))
+        if self._queue:
+            self._loop.remove_writer(self._fd)
+            self._queue.clear()
+            self._size = 0
+        self._finish(error)
+
+    def abort(self):
+        self._discard(None)
+
+
+class _Datagrams(_SocketTransport, DatagramTransport):
+    def __init__(self, loop, sock, protocol, address, waiter, extra):
+        self._socket_info(sock, extra)
         self._address = address
         self._packets = deque()
         self._size = 0
