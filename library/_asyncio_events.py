@@ -5,11 +5,12 @@ Timer deadlines are absolute monotonic times. The selector owns the wait and
 returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
-from asyncio import Future, ensure_future, get_running_loop as _task_loop
+from asyncio import Future, SendfileNotAvailableError, ensure_future, get_running_loop as _task_loop
 from heapq import heappop, heappush
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
-from socket import socketpair
+from socket import SOCK_STREAM, socketpair
 from time import monotonic
+import os
 import sys
 import warnings
 
@@ -37,6 +38,28 @@ class BaseEventLoop(AbstractEventLoop):
 
     def create_future(self):
         return Future(loop=self)
+
+    async def sock_sendfile(self, sock, file, offset=0, count=None, *, fallback=True):
+        if self._debug and sock.gettimeout() != 0:
+            raise ValueError('the socket must be non-blocking')
+        if 'b' not in getattr(file, 'mode', 'b'):
+            raise ValueError('file should be opened in binary mode')
+        if sock.type != SOCK_STREAM:
+            raise ValueError('only SOCK_STREAM type sockets are supported')
+        if count is not None:
+            if not isinstance(count, int):
+                raise TypeError('count must be a positive integer (got ' + repr(count) + ')')
+            if count <= 0:
+                raise ValueError('count must be a positive integer (got ' + repr(count) + ')')
+        if not isinstance(offset, int):
+            raise TypeError('offset must be a non-negative integer (got ' + repr(offset) + ')')
+        if offset < 0:
+            raise ValueError('offset must be a non-negative integer (got ' + repr(offset) + ')')
+        return await self._send_file(sock, file, offset, count)
+
+    async def _send_file(self, sock, file, offset, count):
+        raise SendfileNotAvailableError('syscall sendfile is not available for socket '
+                                        + repr(sock) + ' and file ' + repr(file) + ' combination')
 
     def is_running(self):
         return _running is self
@@ -341,6 +364,48 @@ class SelectorEventLoop(BaseEventLoop):
                     future.set_result(None)
 
             await self._wait_socket(sock, EVENT_WRITE, send)
+
+    async def _send_file(self, sock, file, offset, count):
+        try:
+            source = file.fileno()
+            size = os.fstat(source).st_size
+        except (AttributeError, OSError):
+            raise SendfileNotAvailableError('not a regular file')
+        block = size if count is None else count
+        if not block:
+            return 0
+        target = sock.fileno()
+        sent = 0
+
+        def transfer():
+            nonlocal sent
+            remaining = block if count is None else count - sent
+            if not remaining:
+                return True
+            try:
+                written = os.sendfile(target, source, offset + sent, min(remaining, 0x7ffff000))
+            except (BlockingIOError, InterruptedError):
+                return False
+            except OSError:
+                if sent:
+                    raise
+                raise SendfileNotAvailableError('os.sendfile call failed')
+            sent += written
+            return written == 0
+
+        def writable(future):
+            if transfer():
+                future.set_result(sent)
+
+        try:
+            if transfer():
+                return sent
+            return await self._wait_socket(sock, EVENT_WRITE, writable)
+        finally:
+            # Explicit offsets leave the shared file position unchanged. Publish
+            # only the bytes that reached the socket, even on cancellation.
+            if sent:
+                os.lseek(source, offset + sent, os.SEEK_SET)
 
     def _remove(self, fd, event):
         if self.is_closed():

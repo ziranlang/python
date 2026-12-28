@@ -179,6 +179,14 @@ The Python adapter checks the destination before reading, retains the byte
 offset across short writes and removes only its own readiness callback when
 a wait ends. The tests use local socket pairs with nonblocking descriptors.
 
+`sock_sendfile` follows CPython 3.13.5 `Lib/asyncio/base_events.py` and
+`unix_events.py` for argument checks, explicit offsets and file position.
+The selector resumes the image's `os.sendfile` on write readiness and releases
+its watch when cancelled. `loop_sendfile.py` checks real binary files, EOF,
+full socket buffers and cancellation. Only the native descriptor transfer is
+implemented. A source without a descriptor raises `SendfileNotAvailableError`
+even when the caller allows an executor-based transfer.
+
 # Command interpreters
 
 `library/cmd.py` adapts the dispatch rules in CPython 3.13.5 `Lib/cmd.py`
