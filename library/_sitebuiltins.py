@@ -83,3 +83,21 @@ class _Printer(object):
                         key = None
                 if key == 'q':
                     break
+
+
+# Shared by site.setquit, site.setcopyright and the initial builtins.
+# The frontend supplies LICENSE-CPython.txt when the license is reachable.
+_license_text = None
+
+
+def _quitter(name):
+    import os
+    eof = 'Ctrl-Z plus Return' if os.sep == '\\' else 'Ctrl-D (i.e. EOF)'
+    return Quitter(name, eof)
+
+
+def _credits():
+    return _Printer('credits', '''\
+    Thanks to CWI, CNRI, BeOpen, Zope Corporation, the Python Software
+    Foundation, and a cast of thousands for supporting Python
+    development.  See www.python.org for more information.''')

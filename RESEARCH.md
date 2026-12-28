@@ -380,12 +380,22 @@ extra host calls are needed for an explicit configuration file or notice.
   The POSIX adapter reads the ZX process environment and checks the stream
   descriptor. CPython command-line isolation flags and the Windows console
   mode query are unavailable in this environment.
+- `Lib/site.py`, SHA-256
+  `f2dc75d58f273ef34c5e552ed3a429ad4bb00c9490ba2d205e06dc20640a59ea`.
+  Reuse the Python path adapter and the runtime's `sys.path` list for
+  `makepath`, `removeduppaths` and `_init_pathinfo`. Preserve the list's
+  identity and the first spelling of each normalized path. The adapter
+  only changes paths when called. It does not load host site packages,
+  execute `.pth` files or run user startup scripts.
 - `Lib/_sitebuiltins.py`, SHA-256
   `b9388bc1d6d12ed6be12da420ab1feca40f99c0e33ec315d92b1e01cb69b25bc`.
   The printer reads and caches text, paginates it and prompts for input.
   `Quitter` closes standard input before raising `SystemExit`. The help
-  object depends on `pydoc` and is not included. These objects do not
-  register interactive builtins in a compiled application.
+  object depends on `pydoc` and is not included. Startup and explicit
+  `site.setquit()` and `site.setcopyright()` calls share the factories for
+  exit hints and credits from `Lib/site.py`. The bundled license is byte
+  identical to CPython 3.13.5's `LICENSE.txt` (SHA-256
+  `78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb`).
 
 # Python regular expression syntax and instruction lists
 

@@ -225,6 +225,7 @@
     "library/_apple_support.py",
     "library/_colorize.py",
     "library/_sitebuiltins.py",
+    "library/site.py",
     "library/_sre.py",
     "library/_sre_casefix.py",
     "library/_sre_constants.py",
