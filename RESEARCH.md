@@ -308,3 +308,29 @@ dynamic imports and `exec` respectively and are not implemented.
 handler, formatter and level registry and `unittest`'s failure handling.
 A capture temporarily isolates a logger and restores its handlers, level and
 propagation before checking the assertion, including on exceptional exits.
+
+# Unicode databases and StringPrep
+
+`generate_unicode.py` reads the CPython 3.13.5 Unicode 15.1.0 and 3.2.0
+property databases. Regenerate with `python3 -I generate_unicode.py` and
+verify with `--check`. The generated file includes the Unicode license from
+`ziran/text`. No Python runtime or system Unicode database is linked. Python's
+classification predicates in `ziran/text` do not supply the category,
+directional class, numeric values or original decomposition notation for
+both releases. The Python adapter stores changes to eight properties as
+sorted ranges and shares property tuples across both versions. Disjoint
+64-entry blocks keep the portable image's tuple sizes bounded. Assigned
+characters share their decomposition strings across both databases.
+
+`library/unicodedata.py` uses the C99 `ziran/text` standards transform for
+canonical and compatibility normalization. It separates code points absent
+from the selected version and applies the five legacy ideograph corrections
+before the newer normalizer can change them. The character name and reverse
+lookup APIs remain open. The C99 name table belongs to `python-string`,
+which depends on this adapter and cannot be a package dependency here.
+
+`library/stringprep.py` adapts CPython 3.13.5 `Lib/stringprep.py` (source
+SHA-256 `60b6c83581093029312efb6670b11c540090b3f78bcf72264467b494f02f21a5`,
+PSF License Version 2 in `LICENSE-CPython.txt`). Its RFC 3454 tables require
+Unicode 3.2.0 and B.3 exceptions. The newer IDNA mapping in `python-urllib`
+has different assignment and case mapping rules.
