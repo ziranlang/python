@@ -546,3 +546,17 @@ Internet connections, TLS and transfers without a file descriptor remain
 unsupported. Cancelling while waiting for a queued write to drain releases
 the transfer and restores reading here. CPython 3.13.5 can leave writes
 blocked in this case, before it enters the descriptor transfer.
+
+# Unix stream servers
+
+The lifecycle follows CPython 3.13.5 `Lib/asyncio/base_events.py`,
+`selector_events.py`, `unix_events.py` and `trsock.py` (PSF License Version 2).
+The selector watches a supplied stream listener or an abstract Unix socket
+bound by the loop. Each accepted descriptor belongs to a stream transport.
+Closing the listener stops accepts. Existing clients can still exchange data,
+and `wait_closed()` waits for their `connection_lost` callbacks. The tests
+cover two simultaneous clients, duplicate addresses, graceful and immediate
+shutdown, cancellation and socket views that reflect descriptor closure.
+Abstract names require no filesystem cleanup. Filesystem listeners, TCP and
+TLS remain unsupported. The compiler still needs to expose `asyncio.Server`
+for direct lookup by name. Tests use the concrete server returned by the loop.

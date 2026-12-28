@@ -6,13 +6,15 @@ returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
 from asyncio import Future, SendfileNotAvailableError, ensure_future, get_running_loop as _task_loop
-from asyncio import BaseTransport, BufferedProtocol, DatagramTransport, ReadTransport, Transport, WriteTransport
+from asyncio import AbstractServer, BaseTransport, BufferedProtocol, CancelledError, sleep
+from asyncio import DatagramTransport, ReadTransport, Transport, WriteTransport
 from collections import deque
 from heapq import heappop, heappush
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
 from socket import (AF_UNIX, SHUT_WR, SOCK_DGRAM, SOCK_STREAM, SOL_SOCKET, SO_BROADCAST,
                     SO_REUSEPORT, socket, socketpair)
 from time import monotonic
+from errno import EADDRINUSE
 import os
 import stat
 import sys
@@ -42,6 +44,28 @@ class BaseEventLoop(AbstractEventLoop):
 
     def create_future(self):
         return Future(loop=self)
+
+    async def create_server(self, protocol_factory, host=None, port=None, *, family=0,
+                            flags=1, sock=None, backlog=100, ssl=None, reuse_address=None,
+                            reuse_port=None, keep_alive=None, ssl_handshake_timeout=None,
+                            ssl_shutdown_timeout=None, start_serving=True):
+        _check_server_options(ssl, ssl_handshake_timeout, ssl_shutdown_timeout)
+        if host is not None or port is not None:
+            if sock is not None:
+                raise ValueError('host/port and sock can not be specified at the same time')
+            raise NotImplementedError('Internet sockets are unavailable')
+        if sock is None:
+            raise ValueError('Neither host/port nor sock were specified')
+        if sock.type != SOCK_STREAM:
+            raise ValueError('A Stream Socket was expected, got ' + repr(sock))
+        return await self._server(sock, protocol_factory, backlog, start_serving)
+
+    async def _server(self, sock, factory, backlog, start):
+        sock.setblocking(False)
+        server = Server(self, sock, factory, backlog)
+        if start:
+            await server.start_serving()
+        return server
 
     async def create_connection(self, protocol_factory, host=None, port=None, *, ssl=None,
                                 family=0, proto=0, flags=0, sock=None, local_addr=None,
@@ -380,6 +404,40 @@ class SelectorEventLoop(BaseEventLoop):
             self._selector.close()
             raise
 
+    async def create_unix_server(self, protocol_factory, path=None, *, sock=None, backlog=100,
+                                 ssl=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None,
+                                 start_serving=True, cleanup_socket=True):
+        _check_server_options(ssl, ssl_handshake_timeout, ssl_shutdown_timeout)
+        if path is None:
+            if sock is None:
+                raise ValueError('path was not specified, and no sock specified')
+            if sock.family != AF_UNIX or sock.type != SOCK_STREAM:
+                raise ValueError('A UNIX Domain Stream Socket was expected, got ' + repr(sock))
+            return await self._server(sock, protocol_factory, backlog, start_serving)
+        if sock is not None:
+            raise ValueError('path and sock can not be specified at the same time')
+        # Abstract names disappear with the listener and have no filesystem entry.
+        path = os.fspath(path)
+        sock = socket(AF_UNIX, SOCK_STREAM)
+        try:
+            try:
+                sock.bind(path)
+            except OSError as error:
+                if error.errno == EADDRINUSE:
+                    raise OSError(EADDRINUSE, 'Address ' + repr(path) + ' is already in use') from None
+                raise
+            return await self._server(sock, protocol_factory, backlog, start_serving)
+        except BaseException:
+            sock.close()
+            raise
+
+    def _start_serving(self, server):
+        self.add_reader(server._socket.fileno(), server._accept)
+
+    def _stop_serving(self, sock):
+        self.remove_reader(sock.fileno())
+        sock.close()
+
     async def create_unix_connection(self, protocol_factory, path=None, *, ssl=None,
                                      sock=None, server_hostname=None, ssl_handshake_timeout=None,
                                      ssl_shutdown_timeout=None):
@@ -405,7 +463,7 @@ class SelectorEventLoop(BaseEventLoop):
             raise
 
     def _make_socket_transport(self, sock, protocol, waiter=None, *, extra=None, server=None):
-        return _Stream(self, sock, protocol, waiter, extra)
+        return _Stream(self, sock, protocol, waiter, extra, server)
 
     def _make_datagram_transport(self, sock, protocol, address=None, waiter=None, extra=None):
         return _Datagrams(self, sock, protocol, address, waiter, extra)
@@ -911,7 +969,9 @@ class _TransportSocket:
         self.getsockopt = sock.getsockopt
         self.setsockopt = sock.setsockopt
         self.shutdown = sock.shutdown
-        self.gettimeout = sock.gettimeout
+
+    def gettimeout(self):
+        return 0
 
     def setblocking(self, flag):
         if flag:
@@ -920,6 +980,120 @@ class _TransportSocket:
     def settimeout(self, value):
         if value != 0:
             raise ValueError('settimeout(): only 0 timeout is allowed on transport sockets')
+
+
+def _check_server_options(ssl, handshake, shutdown):
+    if isinstance(ssl, bool):
+        raise TypeError('ssl argument must be an SSLContext or None')
+    _check_stream_options(ssl, None, handshake, shutdown)
+
+
+class Server(AbstractServer):
+    def __init__(self, loop, sock, factory, backlog):
+        self._loop = loop
+        self._socket = sock
+        self._factory = factory
+        self._backlog = backlog
+        self._serving = False
+        self._forever = None
+        self._clients = set()
+        self._waiters = []
+
+    def get_loop(self):
+        return self._loop
+
+    def is_serving(self):
+        return self._serving
+
+    @property
+    def sockets(self):
+        if self._socket is None:
+            return ()
+        return (_TransportSocket(self._socket),)
+
+    def _start(self):
+        if self._socket is None:
+            raise RuntimeError('server is closed')
+        if not self._serving:
+            self._socket.listen(self._backlog)
+            self._loop._start_serving(self)
+            self._serving = True
+
+    async def start_serving(self):
+        self._start()
+        await sleep(0)
+
+    async def serve_forever(self):
+        if self._forever is not None:
+            raise RuntimeError('server is already being awaited on serve_forever()')
+        self._start()
+        self._forever = self._loop.create_future()
+        try:
+            await self._forever
+        except CancelledError:
+            self.close()
+            await self.wait_closed()
+            raise
+        finally:
+            self._forever = None
+
+    def _accept(self):
+        # Bound one readiness callback so other ready descriptors get a turn.
+        for _ in range(self._backlog):
+            if not self._serving:
+                return
+            try:
+                client, address = self._socket.accept()
+            except (BlockingIOError, InterruptedError, ConnectionAbortedError):
+                return
+            try:
+                client.setblocking(False)
+                protocol = self._factory()
+                transport = self._loop._make_socket_transport(client, protocol, server=self,
+                                                              extra={'peername': address})
+                self._clients.add(transport)
+            except BaseException:
+                client.close()
+                raise
+
+    def close(self):
+        if self._socket is None:
+            return
+        self._loop._stop_serving(self._socket)
+        self._socket = None
+        self._serving = False
+        if self._forever is not None and not self._forever.done():
+            self._forever.cancel()
+        self._wake_closed()
+
+    def close_clients(self):
+        for client in self._clients.copy():
+            client.close()
+
+    def abort_clients(self):
+        for client in self._clients.copy():
+            client.abort()
+
+    def _detach(self, client):
+        self._clients.discard(client)
+        self._wake_closed()
+
+    def _wake_closed(self):
+        if self._socket is None and not self._clients:
+            for waiter in self._waiters:
+                if not waiter.done():
+                    waiter.set_result(None)
+            self._waiters.clear()
+
+    async def wait_closed(self):
+        if self._socket is not None or self._clients:
+            waiter = self._loop.create_future()
+            self._waiters.append(waiter)
+            try:
+                await waiter
+            finally:
+                if waiter in self._waiters:
+                    self._waiters.remove(waiter)
 
 
 def _check_stream_options(ssl, hostname, handshake, shutdown):
@@ -946,7 +1120,8 @@ class _SocketTransport(_FlowControl, _SelectorTransport):
 
 
 class _Stream(_ReadControl, _SocketTransport, Transport):
-    def __init__(self, loop, sock, protocol, waiter, extra):
+    def __init__(self, loop, sock, protocol, waiter, extra, server):
+        self._server = server
         self._socket_info(sock, extra)
         self._empty_waiter = None
         self._eof = False
@@ -954,6 +1129,14 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
         self._size = 0
         self._init_limits()
         self._start(loop, sock, protocol, waiter)
+
+    def _lost(self, error):
+        try:
+            super()._lost(error)
+        finally:
+            if self._server is not None:
+                self._server._detach(self)
+                self._server = None
 
     def _read_ready(self):
         if not self.is_reading():
