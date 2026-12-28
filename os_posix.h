@@ -55,7 +55,7 @@ static Value path_value(Value unused, Value args) {
   return value;
 }
 
-static int wait_integer(Value value) {
+static int os_integer(Value value, int path_fd) {
   if (!py_absent(value) &&
       zx_equal(zxv_typeof(zx_get(value, "__index__")), "function")) {
     value = zx_method(value, "__index__");
@@ -67,6 +67,11 @@ static int wait_integer(Value value) {
     }
   }
   if (zx_equal(zxv_typeof(value), "bigint")) {
+    if (path_fd) {
+      py_throw("OverflowError", zxv_char_code(zxv_digits(value, 10), 0) == '-'
+                                    ? "fd is less than minimum"
+                                    : "fd is greater than maximum");
+    }
     py_throw("OverflowError", "Python int too large to convert to C int");
   }
   if (!py_is_real(value) || py_is_float(value)) {
@@ -75,9 +80,17 @@ static int wait_integer(Value value) {
   }
   double n = zx_number(value);
   if (n < -2147483648.0 || n > 2147483647.0) {
+    if (path_fd) {
+      py_throw("OverflowError",
+               n < 0 ? "fd is less than minimum" : "fd is greater than maximum");
+    }
     py_throw("OverflowError", "Python int too large to convert to C int");
   }
   return (int)n;
+}
+
+static int wait_integer(Value value) {
+  return os_integer(value, 0);
 }
 
 /* Decode an existing Linux wait status. This does not start or wait on a

@@ -111,12 +111,13 @@ static Value os_descriptor(Value index, Value args) {
                     sizeof pathconf_names / sizeof *pathconf_names);
     zx_set(fields, 1, entry ? entry->selector : OS_NO_SELECTOR);
   }
-  if (zx_equal(op, "chown") || zx_equal(op, "lchown")) {
+  if (zx_equal(op, "chown") || zx_equal(op, "lchown") || zx_equal(op, "statvfs")) {
     Value path = zx_get(fields, 0);
     int link = zx_equal(op, "lchown");
-    if (!link && (py_is_real(path) || zx_equal(zxv_typeof(path), "bigint") ||
+    if (!link && ((py_is_real(path) && !py_is_float(path)) ||
+                  zx_equal(zxv_typeof(path), "bigint") ||
                   (!py_absent(path) && !py_absent(zx_get(path, "__index__"))))) {
-      zx_set(fields, 0, wait_integer(path));
+      zx_set(fields, 0, os_integer(path, 1));
     } else {
       if (!zxv_is_string(path) && !py_is_bytes(path) &&
           (py_absent(path) || py_absent(zx_get(path, "__fspath__")))) {
@@ -149,6 +150,9 @@ static Value os_descriptor(Value index, Value args) {
     zx_set(fields, 0, os_filename(zx_get(fields, 0)));
   }
   Value result = zx_call(OS_FS, "descriptor", sig->name, fields);
+  if (zx_equal(op, "statvfs") || zx_equal(op, "fstatvfs")) {
+    return zx_call(os_volume_record, result);
+  }
   if (zx_equal(op, "get_terminal_size")) {
     return zx_call(os_terminal_record, result);
   }

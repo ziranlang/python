@@ -102,6 +102,8 @@ static const OsSignature descriptor_signatures[] = {
     {"sched_setparam", 2, 2, 0, {NULL}},
     {"sched_setscheduler", 3, 3, 0, {NULL}},
     {"sched_setaffinity", 2, 2, 0, {NULL}},
+    {"statvfs", 1, 1, 1, {"path"}},
+    {"fstatvfs", 1, 1, 0, {NULL}},
 };
 
 static Value os_confstr(int key) {
@@ -569,6 +571,8 @@ static void zx_module_init(void) {
   zxv_export("sched_setparam", zxv_bind(os_descriptor, zx(94)));
   zxv_export("sched_setscheduler", zxv_bind(os_descriptor, zx(95)));
   zxv_export("sched_setaffinity", zxv_bind(os_descriptor, zx(96)));
+  zxv_export("statvfs", zxv_bind(os_descriptor, zx(97)));
+  zxv_export("fstatvfs", zxv_bind(os_descriptor, zx(98)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);

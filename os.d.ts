@@ -179,6 +179,10 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function fstatvfs(...args: any[]): any;
+
+export declare function statvfs(...args: any[]): any;
+
 export declare function sched_setaffinity(...args: any[]): any;
 
 export declare function sched_setscheduler(...args: any[]): any;

@@ -9,6 +9,7 @@
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
+#include <sys/statvfs.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -426,11 +427,40 @@ static Value os_change_owner(Value op, Value args) {
   return result < 0 ? os_failure(code, source) : zx_null();
 }
 
+/* The same file table resolves paths, directory handles and open files.
+ * CPython exposes f_fsid as an attribute beyond the ten tuple elements. */
+static Value os_volume(Value source, int fd_only) {
+  struct statvfs st;
+  if (fd_only || zxv_is_number(source)) {
+    int fd = wait_integer(source);
+    if (!fd_only && fd == -1) {
+      return os_failure(EFAULT, source);
+    }
+    if (fstatvfs(fd, &st) < 0) {
+      return os_failure(errno, fd_only ? zx_null() : source);
+    }
+  } else {
+    char *path = checked_path_name(source, "statvfs: embedded null character in path");
+    int result = statvfs(path, &st);
+    int code = errno;
+    free(path);
+    if (result < 0) {
+      return os_failure(code, source);
+    }
+  }
+  return zx_list(st.f_bsize, st.f_frsize, st.f_blocks, st.f_bfree, st.f_bavail,
+                 st.f_files, st.f_ffree, st.f_favail, st.f_flag, st.f_namemax,
+                 st.f_fsid);
+}
+
 static Value os_fd_call(Value op, Value args) {
   Value first = zx_get(args, 0), second = zx_get(args, 1), third = zx_get(args, 2);
   Value fourth = zx_get(args, 3), fifth = zx_get(args, 4);
   if (zx_equal(op, "chown") || zx_equal(op, "lchown") || zx_equal(op, "fchown")) {
     return os_change_owner(op, args);
+  }
+  if (zx_equal(op, "statvfs") || zx_equal(op, "fstatvfs")) {
+    return os_volume(first, zx_equal(op, "fstatvfs"));
   }
   if (zx_equal(op, "prlimit")) {
     return os_prlimit(first, second, third);

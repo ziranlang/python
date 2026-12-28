@@ -60,6 +60,15 @@ its creation mask and directory descriptors. `fstat` follows a named FIFO's
 open endpoint even after unlinking it. The C99 layer reports `ENOTSUP` for
 anonymous pipe metadata and creation of special device nodes.
 
+`statvfs` accepts text, bytes, path-like objects and open descriptors.
+`fstatvfs` takes a descriptor. Both use the C99 volume shared by image files
+and expose `f_fsid` separately from the ten tuple fields. The volume is
+memory-backed. Block counts come from a live host memory sample. There is
+no separate inode quota, and the volume flags disallow device nodes and
+set-ID execution. A host without memory statistics cannot report capacity.
+`shutil.disk_usage` converts blocks to bytes using `f_frsize`. It subtracts
+`f_bfree` to calculate use and reports `f_bavail` as free space.
+
 Process, session and group identifiers come from the C99 `<unistd.h>`
 interface. User and group queries read the real, effective and saved IDs
 in one operation so provider failures remain distinguishable from unsigned

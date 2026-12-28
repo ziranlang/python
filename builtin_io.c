@@ -444,14 +444,18 @@ static Value filename(Value path) {
   return path;
 }
 
-static char *path_name(Value arg) {
+static char *checked_path_name(Value arg, const char *null_error) {
   size_t length;
   char *s = os_encode_path(filename(arg), &length);
   if (strlen(s) != length) {
     free(s);
-    py_throw("ValueError", "embedded null character");
+    py_throw("ValueError", null_error);
   }
   return s;
+}
+
+static char *path_name(Value arg) {
+  return checked_path_name(arg, "embedded null character");
 }
 
 static Value file_number(Value self, Value args) {
