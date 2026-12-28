@@ -404,3 +404,21 @@ reader resolves references to mutable containers and tuple cycles through
 lists and dictionaries. A direct reference to an unfinished immutable
 object cannot be represented. CPython code objects are unsupported. Use
 only with trusted data, as with CPython's marshal module.
+
+# Python profile statistics
+
+`library/pstats.py` adapts James Roskind's `Lib/pstats.py` from CPython
+3.13.5, source SHA-256
+`6e80c883f5cb958926e511b38bb0c328a15ae7e2480722e5c0fceb32f18747b8`.
+The Disney Enterprises notice remains in the source. Apache License 2.0
+is included in `LICENSE-Apache-2.0.txt`. The public `StrEnum` and its
+`_missing_` hook resolve sort aliases without the private `_simple_enum`
+decorator. The interactive command interpreter is excluded.
+
+The C99 binary streams and `marshal` data adapter already read the Python
+profiler's file format. The report code handles Python-specific function
+keys, cumulative and primitive calls, caller tables and sort keys. The
+coverage program uses a CPython 3.13.5 `cProfile.Profile.runcall` recording
+of a recursive function called from a generator. It keeps the same timings
+across targets. Reading these statistics does not implement the profiler
+or imply that ZX can collect the same execution events.
