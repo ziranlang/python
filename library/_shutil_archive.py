@@ -78,18 +78,19 @@ def make_archive(base_name, format, root_dir=None, base_dir=None, verbose=0,
         options[key] = value
     if base_dir is None:
         base_dir = os.curdir
+    supports_root_dir = getattr(writer, 'supports_root_dir', False)
     restore = None
     if root_dir is not None:
         if os.stat(root_dir).st_mode & 0o170000 != 0o040000:
             raise NotADirectoryError(20, 'Not a directory', root_dir)
-        if getattr(writer, 'supports_root_dir', False):
+        if supports_root_dir:
             base_name = os.fspath(base_name)
             options['root_dir'] = root_dir
         else:
             restore = os.getcwd()
-            base_name = os.path.abspath(base_name)
             if logger is not None:
                 logger.debug("changing into '%s'", root_dir)
+            base_name = os.path.abspath(base_name)
             if not dry_run:
                 os.chdir(root_dir)
     try:
