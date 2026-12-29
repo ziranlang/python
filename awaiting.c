@@ -2,8 +2,7 @@
  * __await__ or a promise of another language. Each becomes an awaitable of the
  * engine. Coroutines and futures also have a "then" for JavaScript's `await`; an
  * object of the program with a "then" is nothing to wait for. */
-#include "py_args.h"
-#include "py_common.h"
+#include "py_coroutine.h"
 #include <zx.h>
 
 static int callable(Value value) {
@@ -51,7 +50,13 @@ static Value itself(Value coroutine, Value args) {
 
 /* A coroutine that calls START, an async function, when something waits for it. */
 static Value coroutine(Value body) {
-  Value self = zx_props("$start", body, "$used", 0, "$awaits", 1);
+  Value self = zx_props("$used", 0, "$awaits", 1);
+  if (callable(body)) {
+    zx_set(self, "$start", body);
+  } else {
+    zx_set(self, "$start", zx_get(body, "run"));
+    coroutine_methods(self, zx_get(body, "resume"));
+  }
   zx_set(self, "then", zxv_bind(then, self));
   zx_set(self, "__await__", zxv_bind(itself, self));
   return self;

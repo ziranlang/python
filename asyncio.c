@@ -3,8 +3,7 @@
  * Every callback waits for a delay of 0 ms. These delays end in order, and one
  * ends only when no other work is ready. So whatever a task does up to its next
  * wait happens within one callback, and tasks take turns as in CPython. */
-#include "py_args.h"
-#include "py_numeric.h"
+#include "py_coroutine.h"
 #include "py_text.h"
 #include <stdio.h>
 #include <zx.h>
@@ -720,27 +719,40 @@ static Value call_later(Value loop, Value args) {
   return self;
 }
 
-static Value start_sleep(Value sleep, Value args) {
-  Value loop = zx_get(sleep, "$owner"), delay = zx_get(sleep, "$delay");
-  Value reject = zx_get(args, 1);
+/* Both event-loop and explicit coroutine steps validate on first entry. */
+static Value sleep_error(Value sleep) {
+  Value delay = zx_get(sleep, "$delay");
   if (zx_truth(zx_get(sleep, "$used"))) {
-    zxv_call1(reject,
-              error("RuntimeError", zx("cannot reuse already awaited coroutine")));
-    return zx_undefined();
+    return error("RuntimeError", zx("cannot reuse already awaited coroutine"));
   }
-  zx_set(sleep, "$used", zx_bool(1));
   if (!py_is_real(delay)) {
-    Value kinds = zxv_concat(type_name(delay), zx("' and 'int'"));
-    zxv_call1(reject, error("TypeError",
-                            zxv_concat(zx("'<=' not supported between instances of '"),
-                                       kinds)));
-    return zx_undefined();
+    Value kinds = zxv_concat(py_type_name(delay), zx("' and 'int'"));
+    return error("TypeError",
+                 zxv_concat(zx("'<=' not supported between instances of '"), kinds));
   }
   double seconds = zx_number(delay);
   if (seconds != seconds) {
-    zxv_call1(reject, error("ValueError", zx("Invalid delay: NaN (not a number)")));
+    return error("ValueError", zx("Invalid delay: NaN (not a number)"));
+  }
+  return zx_undefined();
+}
+
+static Value start_sleep(Value sleep, Value args) {
+  Value loop = zx_get(sleep, "$owner"), failure = sleep_error(sleep);
+  zx_set(sleep, "$used", zx_bool(1));
+  if (!py_absent(failure)) {
+    zxv_call1(zx_get(args, 1), failure);
     return zx_undefined();
   }
+  if (zx_truth(zx_get(sleep, "$paused"))) {
+    Value waiting = zx_get(sleep, "$waiting");
+    if (!py_absent(waiting)) {
+      return wait_for(waiting, args);
+    }
+    zxv_call1(zx_get(args, 0), zx_get(sleep, "$result"));
+    return zx_undefined();
+  }
+  double seconds = zx_number(zx_get(sleep, "$delay"));
   Value self = new_future(loop);
   zx_set(self, "$result", zx_get(sleep, "$result"));
   if (seconds > 0) {
@@ -753,9 +765,85 @@ static Value start_sleep(Value sleep, Value args) {
   zx_set(self, "$value", zx_get(sleep, "$result"));
   call_soon(zx_list(zxv_callback(wake),
                     zx_props("future", self, "task", zxv_async_get(loop), "resolve",
-                             zx_get(args, 0), "reject", reject),
+                             zx_get(args, 0), "reject", zx_get(args, 1)),
                     zx_undefined()));
   return zx_undefined();
+}
+
+/* sleep(0) delegates to a bare yield. With a positive delay, the caller can
+ * retain the yielded Future after close cancels the timer handle. */
+static Value wake_sleep(Value waiting, Value args) {
+  (void)args;
+  finish(waiting, DONE, zx_get(waiting, "$result"));
+  return zx_null();
+}
+
+static void finish_sleep(Value sleep) {
+  zx_set(sleep, "$used", zx_bool(1));
+  Value timer = zx_get(sleep, "$handle");
+  if (!py_absent(timer)) {
+    cancel(timer, zx_null());
+    zx_set(sleep, "$handle", zx_null());
+    zx_set(sleep, "$waiting", zx_null());
+  }
+}
+
+static Value resume_sleep(Value sleep, Value args) {
+  Value method = zx_get(args, 0), value = zx_get(args, 1);
+  if (zx_equal(method, "close")) {
+    finish_sleep(sleep);
+    return zx_null();
+  }
+  if (zx_truth(zx_get(sleep, "$used"))) {
+    py_throw("RuntimeError", "cannot reuse already awaited coroutine");
+  }
+  int paused = zx_truth(zx_get(sleep, "$paused"));
+  if (zx_equal(method, "throw")) {
+    finish_sleep(sleep);
+    if (paused && zx_number(zx_get(sleep, "$delay")) <= 0 &&
+        zx_equal(zx_get(value, "kind"), "StopIteration")) {
+      Value failure = error("RuntimeError", zx("generator raised StopIteration"));
+      zx_set(failure, "__cause__", value);
+      zx_set(failure, "__context__", value);
+      zxv_throw(failure);
+    }
+    zxv_throw(value);
+  }
+  if (!paused && !py_absent(value)) {
+    py_throw("TypeError", "can't send non-None value to a just-started coroutine");
+  }
+  Value failure = sleep_error(sleep);
+  if (!py_absent(failure)) {
+    finish_sleep(sleep);
+    zxv_throw(failure);
+  }
+  if (paused) {
+    Value waiting = zx_get(sleep, "$waiting");
+    int early = !py_absent(waiting) && state_of(waiting) == PENDING;
+    finish_sleep(sleep);
+    if (early) {
+      py_throw("RuntimeError", "await wasn't used with future");
+    }
+    Value returned =
+        py_absent(waiting) ? zx_get(sleep, "$result") : result(waiting, zx_undefined());
+    zxv_throw(error("StopIteration", returned));
+  }
+  zx_set(sleep, "$paused", zx_bool(1));
+  double seconds = zx_number(zx_get(sleep, "$delay"));
+  if (seconds <= 0) {
+    return zx_null();
+  }
+  Value loop = zx_get(sleep, "$owner");
+  if (!zx_truth(zx_get(loop, "$running"))) {
+    finish_sleep(sleep);
+    py_throw("RuntimeError", "no running event loop");
+  }
+  Value waiting = new_future(loop);
+  zx_set(waiting, "$result", zx_get(sleep, "$result"));
+  zx_set(sleep, "$waiting", waiting);
+  zx_set(sleep, "$handle",
+         call_later(loop, zx_list(seconds, zxv_bind(wake_sleep, waiting))));
+  return waiting;
 }
 
 static Value sleep_for(Value loop, Value args) {
@@ -769,6 +857,7 @@ static Value sleep_for(Value loop, Value args) {
   Value sleep =
       zx_props("$owner", loop, "$delay", py_require_arg(args, n, 0, kw, "delay"),
                "$result", py_arg(args, n, 1, kw, "result", zx_null()), "$awaits", 1);
+  coroutine_methods(sleep, zxv_bind(resume_sleep, sleep));
   zx_set(sleep, "then", zxv_bind(start_sleep, sleep));
   zx_set(sleep, "__await__", zxv_bind(itself, sleep));
   return sleep;
