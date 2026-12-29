@@ -23,7 +23,10 @@ static Value failed(Value target, Value args) {
 
 static Value start(Value coroutine) {
   if (zx_truth(zx_get(coroutine, "$used"))) {
-    py_throw("RuntimeError", "cannot reuse already awaited coroutine");
+    Value message = zx_get(coroutine, "$reuse");
+    py_throw_val("RuntimeError", py_absent(message)
+                                     ? zx("cannot reuse already awaited coroutine")
+                                     : message);
   }
   zx_set(coroutine, "$used", zx_bool(1));
   return zxv_call0(zx_get(coroutine, "$start"));
@@ -59,6 +62,65 @@ static Value coroutine(Value body) {
   }
   zx_set(self, "then", zxv_bind(then, self));
   zx_set(self, "__await__", zxv_bind(itself, self));
+  return self;
+}
+
+/* asend and athrow return single-use awaitables. Check the method signature at
+ * the call site, but normalize the exception only when athrow actually resumes
+ * a live generator. */
+static Value resume_generator(Value request, Value unused) {
+  (void)unused;
+  return zxv_call2(zx_get(request, 0), zx_get(request, 1), zx_get(request, 2));
+}
+
+static Value generator_request(Value binding, Value args) {
+  Value name = zx_get(binding, 1), keywords;
+  size_t n = py_split_args(args, &keywords);
+  int send = zx_equal(name, "asend"), inject = zx_equal(name, "athrow");
+  int iter = zx_equal(name, "__aiter__"), advance = zx_equal(name, "__anext__");
+  if (!py_absent(keywords)) {
+    const char *prefix = iter || advance ? "wrapper "
+                         : inject        ? ""
+                                         : "async_generator.";
+    py_throw_val("TypeError", zx_join(prefix, name, "() takes no keyword arguments"));
+  }
+  Value input = zx_null();
+  if (inject) {
+    if (n > 1) {
+      py_deprecated("the (type, exc, tb) signature of athrow() is deprecated, use the "
+                    "single-arg signature instead.");
+    }
+    input = n < 1 || n > 3 ? zx(n) : zxv_bind(injected_exception, args);
+  } else if (n != (size_t)send) {
+    if (iter || advance) {
+      py_throw_val("TypeError", zx_join("expected 0 arguments, got ", py_digits(n)));
+    }
+    py_throw_val("TypeError", zx_join("async_generator.", name,
+                                      send ? "() takes exactly one argument ("
+                                           : "() takes no arguments (",
+                                      py_digits(n), " given)"));
+  } else if (send) {
+    input = zx_get(args, 0);
+  }
+  if (iter) {
+    return zx_get(binding, 0);
+  }
+  int next = send || advance;
+  Value request = zx_list(zx_get(binding, 0), next ? zx("anext") : name, input);
+  Value result = coroutine(zxv_bind(resume_generator, request));
+  zx_set(result, "$reuse",
+         zx(next ? "cannot reuse already awaited __anext__()/asend()"
+                 : "cannot reuse already awaited aclose()/athrow()"));
+  return result;
+}
+
+static Value async_generator(Value resume) {
+  Value self = zx_object();
+  zx_set(self, "__aiter__", zxv_bind(generator_request, zx_list(self, "__aiter__")));
+  const char *names[] = {"__anext__", "asend", "athrow", "aclose"};
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    zx_set(self, names[i], zxv_bind(generator_request, zx_list(resume, names[i])));
+  }
   return self;
 }
 
@@ -189,4 +251,5 @@ static void zx_module_init(void) {
   zxv_export("outcome", zxv_callback(outcome));
   zxv_export("awaitable", zxv_callback(awaitable));
   zxv_export("coroutine", zxv_callback(coroutine));
+  zxv_export("asyncGenerator", zxv_callback(async_generator));
 }

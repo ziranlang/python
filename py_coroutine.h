@@ -37,19 +37,8 @@ static Value coroutine_close(Value resume, Value args) {
   return zxv_call2(resume, zx("close"), zx_null());
 }
 
-static Value coroutine_throw(Value resume, Value args) {
-  size_t n = coroutine_args(args, "throw");
-  if (!n) {
-    py_throw("TypeError", "throw expected at least 1 argument, got 0");
-  }
-  if (n > 3) {
-    py_throw_val("TypeError", zxv_concat(zx("throw expected at most 3 arguments, got "),
-                                         py_digits(n)));
-  }
-  if (n > 1) {
-    py_deprecated("the (type, exc, tb) signature of throw() is deprecated, use the "
-                  "single-arg signature instead.");
-  }
+static Value injected_exception(Value args, Value unused) {
+  (void)unused;
   Value exception = zx_get(args, 0), value = zx_get(args, 1), trace = zx_get(args, 2);
   if (!py_absent(trace) && !zx_equal(py_type_name(trace), "traceback")) {
     py_throw("TypeError", "throw() third argument must be a traceback object");
@@ -82,6 +71,23 @@ static Value coroutine_throw(Value resume, Value args) {
   if (!py_absent(trace)) {
     zx_set(exception, "__traceback__", trace);
   }
+  return exception;
+}
+
+static Value coroutine_throw(Value resume, Value args) {
+  size_t n = coroutine_args(args, "throw");
+  if (!n) {
+    py_throw("TypeError", "throw expected at least 1 argument, got 0");
+  }
+  if (n > 3) {
+    py_throw_val("TypeError", zxv_concat(zx("throw expected at most 3 arguments, got "),
+                                         py_digits(n)));
+  }
+  if (n > 1) {
+    py_deprecated("the (type, exc, tb) signature of throw() is deprecated, use the "
+                  "single-arg signature instead.");
+  }
+  Value exception = injected_exception(args, zx_undefined());
   return zxv_call2(resume, zx("throw"), exception);
 }
 
