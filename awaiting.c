@@ -22,14 +22,19 @@ static Value failed(Value target, Value args) {
 /* Coroutines */
 
 static Value start(Value coroutine) {
+  Value action = zx_get(coroutine, "$action");
   if (zx_truth(zx_get(coroutine, "$used"))) {
-    Value message = zx_get(coroutine, "$reuse");
-    py_throw_val("RuntimeError", py_absent(message)
-                                     ? zx("cannot reuse already awaited coroutine")
-                                     : message);
+    if (py_absent(action)) {
+      py_throw("RuntimeError", "cannot reuse already awaited coroutine");
+    }
+    py_throw("RuntimeError", zx_equal(action, "anext")
+                                 ? "cannot reuse already awaited __anext__()/asend()"
+                                 : "cannot reuse already awaited aclose()/athrow()");
   }
   zx_set(coroutine, "$used", zx_bool(1));
-  return zxv_call0(zx_get(coroutine, "$start"));
+  Value body = zx_get(coroutine, "$start");
+  return py_absent(action) ? zxv_call0(body)
+                           : zxv_call2(body, action, zx_get(coroutine, "$input"));
 }
 
 static void pass_value(Value calls, Value value) {
@@ -51,28 +56,25 @@ static Value itself(Value coroutine, Value args) {
   return coroutine;
 }
 
-/* A coroutine that calls START, an async function, when something waits for it. */
-static Value coroutine(Value body) {
-  Value self = zx_props("$used", 0, "$awaits", 1);
-  if (callable(body)) {
-    zx_set(self, "$start", body);
-  } else {
-    zx_set(self, "$start", zx_get(body, "run"));
-    coroutine_methods(self, zx_get(body, "resume"));
-  }
+static Value deferred(Value body) {
+  Value self = zx_props("$used", 0, "$awaits", 1, "$start", body);
   zx_set(self, "then", zxv_bind(then, self));
   zx_set(self, "__await__", zxv_bind(itself, self));
+  return self;
+}
+
+static Value coroutine(Value body) {
+  if (callable(body)) {
+    return deferred(body);
+  }
+  Value self = deferred(zx_get(body, "run"));
+  coroutine_methods(self, zx_get(body, "resume"));
   return self;
 }
 
 /* asend and athrow return single-use awaitables. Check the method signature at
  * the call site, but normalize the exception only when athrow actually resumes
  * a live generator. */
-static Value resume_generator(Value request, Value unused) {
-  (void)unused;
-  return zxv_call2(zx_get(request, 0), zx_get(request, 1), zx_get(request, 2));
-}
-
 static Value generator_request(Value binding, Value args) {
   Value name = zx_get(binding, 1), keywords;
   size_t n = py_split_args(args, &keywords);
@@ -105,13 +107,12 @@ static Value generator_request(Value binding, Value args) {
   if (iter) {
     return zx_get(binding, 0);
   }
-  int next = send || advance;
-  Value request = zx_list(zx_get(binding, 0), next ? zx("anext") : name, input);
-  Value result = coroutine(zxv_bind(resume_generator, request));
-  zx_set(result, "$reuse",
-         zx(next ? "cannot reuse already awaited __anext__()/asend()"
-                 : "cannot reuse already awaited aclose()/athrow()"));
-  return result;
+  /* Each awaitable owns its pending input. Calling the shared resume function
+   * from start avoids a separate argument list and bound callback per send. */
+  Value request = deferred(zx_get(binding, 0));
+  zx_set(request, "$action", send || advance ? zx("anext") : name);
+  zx_set(request, "$input", input);
+  return request;
 }
 
 static Value async_generator(Value resume) {
