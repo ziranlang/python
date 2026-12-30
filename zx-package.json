@@ -8,9 +8,9 @@
     "ziran/crypto": "a5d652406b4d6e829d4b04a9f6bab1c1027b9add",
     "ziran/math": "9ab36370161d511d4400cc8d3ff391f614d20730",
     "ziran/json": "5ecbc7dc85cf8103499cfb85d057f824db80e771",
-    "ziran/host": "af9f92d34a3820a915f5662a6f71a1ea4ff8c038",
-    "ziran/http": "174c75183435a4894afbed4877efe37d0de0c54f",
-    "ziran/time": "4c129433731629bef66c107f438b2af9e8f0f97d",
+    "ziran/host": "3c7ec4f4dc302d45aac59a59489455c87cd45ed0",
+    "ziran/http": "28fe86a5a4b8be0853ac88b6db5f619e190d8703",
+    "ziran/time": "c97dfb8af1be9c3ed0e207680228e358a8348f53",
     "ziran/text": "e5c77a173a5a6c02bd9ef217f4b972cad3242f13",
     "ziran/records": "10fc282961926dbcdfe41922e6259b347cab1035"
   },
