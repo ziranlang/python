@@ -552,8 +552,8 @@ static void ignore(Value unused, Value value) {
   (void)value;
 }
 
-static Value new_task(Value loop, Value coroutine, Value name, Value context) {
-  Value self = new_future(loop);
+static Value initialize_task(Value self, Value loop, Value coroutine, Value name,
+                             Value context) {
   if (is_promise(coroutine)) {
     /* The task takes its error, but only once the task runs. */
     zxv_awaitable_react(coroutine, zxv_callback(ignore), zxv_callback(ignore),
@@ -585,6 +585,18 @@ static Value new_task(Value loop, Value coroutine, Value name, Value context) {
   zx_set(loop, "$before", self);
   call_soon(zx_list(zxv_callback(start), self, zx_undefined()));
   return self;
+}
+
+static Value new_task(Value loop, Value coroutine, Value name, Value context) {
+  Value self = new_future(loop);
+  Value future = zx_get(loop, "create_future");
+  if (!py_absent(future)) {
+    Value type = zx_get(future, "_task_type");
+    if (!py_absent(type)) {
+      zx_set(self, "$type", type);
+    }
+  }
+  return initialize_task(self, loop, coroutine, name, context);
 }
 
 static int is_object(Value value) {
@@ -780,6 +792,12 @@ static Value wake_sleep(Value waiting, Value args) {
 
 static void finish_sleep(Value sleep) {
   zx_set(sleep, "$used", zx_bool(1));
+  Value unschedule = zx_get(sleep, "$unschedule");
+  if (!py_absent(unschedule)) {
+    zxv_call0(unschedule);
+    zx_set(sleep, "$unschedule", zx_null());
+    zx_set(sleep, "$waiting", zx_null());
+  }
   Value timer = zx_get(sleep, "$handle");
   if (!py_absent(timer)) {
     cancel(timer, zx_null());
@@ -835,6 +853,15 @@ static Value resume_sleep(Value sleep, Value args) {
   }
   Value loop = zx_get(sleep, "$owner");
   if (!zx_truth(zx_get(loop, "$running"))) {
+    Value schedule = zx_get(loop, "$explicit_sleep");
+    if (!py_absent(schedule)) {
+      Value pair = zxv_call2(schedule, zx(seconds), zx_get(sleep, "$result"));
+      if (!py_absent(pair)) {
+        zx_set(sleep, "$waiting", zx_get(pair, 0));
+        zx_set(sleep, "$unschedule", zx_get(pair, 1));
+        return zx_get(pair, 0);
+      }
+    }
     finish_sleep(sleep);
     py_throw("RuntimeError", "no running event loop");
   }
@@ -1012,6 +1039,10 @@ static Value create_future(Value loop, Value args) {
 static Value init_future(Value loop, Value args) {
   Value self = initialize_future(zx_get(args, 0), loop);
   Value owner = zx_get(args, 1);
+  if (zx_length(args) == 6) {
+    return initialize_task(self, loop, zx_get(args, 3), zx_get(args, 4),
+                           zx_get(args, 5));
+  }
   if (!py_absent(owner) && !zx_equal(owner, loop)) {
     zx_set(self, "$owner", owner);
     zx_set(self, "$enqueue", zx_get(args, 2));
@@ -1027,6 +1058,7 @@ static Value register_future(Value loop, Value args) {
     zx_set(loop, "time", zx_get(args, 1));
     zx_set(loop, "$close_callbacks", zx_get(args, 6));
     zx_set(loop, "$copy_context", zx_get(args, 7));
+    zx_set(loop, "$explicit_sleep", zx_get(args, 8));
     zx_set(loop, "call_soon", zx_get(args, 2));
     zx_set(loop, "call_later", zx_get(args, 3));
     zx_set(loop, "call_at", zx_get(args, 4));

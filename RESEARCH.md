@@ -780,3 +780,14 @@ between `shutil` and ordinary imports, and `$bind` reports the callee and
 parameter name in keyword diagnostics. Explicit extraction filters and
 `TarFile.extraction_filter` stay authoritative. Custom archive commands,
 external compression binaries and Windows-only attributes remain unsupported.
+
+## Tasks on explicit event loops
+
+CPython 3.13.5 `Lib/asyncio/base_events.py`, `tasks.py` and `futures.py`
+(PSF license) define the factory arguments, ready queue order and cancellation
+semantics. Explicit loops reuse the selector, timer heap, context-aware
+handles, coroutine send/throw driver and C99 Future storage. A task owns one
+pending wakeup or ready callback. Sleep registers its timer on the active
+loop and removes it on interruption. Tasks created inside `asyncio.run()`
+use the existing C99 scheduler. No other event library or host thread is
+required. Eager execution and executor threads remain unsupported.

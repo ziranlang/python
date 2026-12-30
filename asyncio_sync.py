@@ -40,11 +40,30 @@ def _queue_done(callback, registration):
 class Future:
     # The policy module installs its accessor when explicit loops are linked.
     _get_loop = None
+    _schedule_sleep = None
+    _task_type = None
+
+    def _start_task(self, loop, coro, name, context):
+        init_future(self, loop, _queue_done, coro, name, context)
 
     def __init__(self, *, loop=None):
         if loop is None and Future._get_loop is not None:
             loop = Future._get_loop()
         init_future(self, loop, _queue_done)
+        if loop is not None and Future._get_loop is not None:
+            self.__await__ = self._wait_for_result
+
+    def _wait_for_result(self):
+        if not self.done():
+            yield self
+        if not self.done():
+            raise RuntimeError("await wasn't used with future")
+        return self.result()
+
+
+def _explicit_sleep(delay, result):
+    if Future._schedule_sleep is not None:
+        return Future._schedule_sleep(delay, result)
 
 
 class Handle:
@@ -164,7 +183,7 @@ class _Callbacks:
 _callbacks = _Callbacks()
 register_future(Future, monotonic, _callbacks.call_soon, _callbacks.call_later,
                 _callbacks.call_at, _callbacks._timer_handle_cancelled, _callbacks._close,
-                copy_context)
+                copy_context, _explicit_sleep)
 
 
 def _wake_next(waiters):

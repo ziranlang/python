@@ -5,7 +5,10 @@ Timer deadlines are absolute monotonic times. The selector owns the wait and
 returns the registrations whose files have become readable or writable.
 """
 from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
-from asyncio import Future, SendfileNotAvailableError, ensure_future, get_running_loop as _task_loop
+from asyncio import Future, SendfileNotAvailableError, get_running_loop as _task_loop
+from asyncio import current_task as _current, all_tasks as _all, create_task as _create
+from asyncio import ensure_future as _ensure, iscoroutine, isfuture
+from contextvars import copy_context
 from asyncio import AbstractServer, BaseTransport, BufferedProtocol, CancelledError, sleep
 from asyncio import DatagramTransport, ReadTransport, Transport, WriteTransport
 from collections import deque
@@ -31,6 +34,155 @@ def get_running_loop():
     return _task_loop()
 
 
+_next_task = 0
+
+
+def current_task(loop=None):
+    if loop is None:
+        loop = get_running_loop()
+    if isinstance(loop, BaseEventLoop):
+        return loop._current
+    return _current(loop)
+
+
+def all_tasks(loop=None):
+    if loop is None:
+        loop = get_running_loop()
+    if isinstance(loop, BaseEventLoop):
+        return set(loop._tasks)
+    return _all(loop)
+
+
+def create_task(coro, *, name=None, context=None):
+    if _running is None:
+        return _create(coro, name=name, context=context)
+    return _running.create_task(coro, name=name, context=context)
+
+
+def ensure_future(coro_or_future, *, loop=None):
+    owner = _running if loop is None else loop
+    if isinstance(owner, BaseEventLoop) and iscoroutine(coro_or_future):
+        return owner.create_task(coro_or_future)
+    return _ensure(coro_or_future, loop=loop)
+
+
+class Task(Future):
+    def __init__(self, coro, *, loop=None, name=None, context=None):
+        global _next_task
+        if not iscoroutine(coro):
+            raise TypeError('a coroutine was expected, got ' + repr(coro))
+        if loop is None:
+            loop = get_event_loop()
+        if not isinstance(loop, BaseEventLoop):
+            if loop is not _task_loop():
+                raise TypeError('invalid event loop')
+            self._start_task(loop, coro, name, context)
+            return
+        super().__init__(loop=loop)
+        self._coro = coro
+        self._context = copy_context() if context is None else context
+        if name is None:
+            _next_task += 1
+            name = 'Task-' + str(_next_task)
+        self.set_name(name)
+        self._requests = 0
+        self._cancel_error = None
+        self._waiting = None
+        # Future installs bound operations on each instance. Only the driver
+        # can resolve a Task, and cancellation must first enter the coroutine.
+        self._resolve = self.set_result
+        self._reject = self.set_exception
+        self._cancel = self.cancel
+        self.set_result = self._no_result
+        self.set_exception = self._no_exception
+        self.cancel = self._request_cancel
+        loop.call_soon(self._step, context=self._context)
+        loop._tasks.add(self)
+
+    def _no_result(self, value):
+        raise RuntimeError('Task does not support set_result operation')
+
+    def _no_exception(self, error):
+        raise RuntimeError('Task does not support set_exception operation')
+
+    def get_coro(self):
+        return self._coro
+
+    def get_context(self):
+        return self._context
+
+    def get_name(self):
+        return self._name
+
+    def set_name(self, name):
+        self._name = str(name)
+
+    def cancelling(self):
+        return self._requests
+
+    def uncancel(self):
+        if self._requests:
+            self._requests -= 1
+            if not self._requests:
+                self._cancel_error = None
+        return self._requests
+
+    def _request_cancel(self, msg=None):
+        if self.done():
+            return False
+        self._requests += 1
+        if self._waiting is None or not self._waiting.cancel(msg):
+            self._cancel_error = CancelledError() if msg is None else CancelledError(msg)
+        return True
+
+    def _wake(self, future):
+        self._waiting = None
+        try:
+            future.result()
+        except BaseException as error:
+            self._step(error)
+        else:
+            self._step()
+
+    def _step(self, error=None):
+        loop = self.get_loop()
+        if self._cancel_error is not None:
+            error = self._cancel_error
+            self._cancel_error = None
+        loop._current = self
+        try:
+            if error is None:
+                waiting = self._coro.send(None)
+            else:
+                waiting = self._coro.throw(error)
+        except StopIteration as stop:
+            if self._cancel_error is None:
+                self._resolve(stop.value)
+            else:
+                self._cancel(*self._cancel_error.args)
+        except CancelledError as cancelled:
+            self._cancel(*cancelled.args)
+        except BaseException as failure:
+            self._reject(failure)
+            if isinstance(failure, (KeyboardInterrupt, SystemExit)):
+                raise
+        else:
+            if waiting is None:
+                loop.call_soon(self._step, context=self._context)
+            elif isfuture(waiting) and waiting.get_loop() is loop and waiting is not self:
+                self._waiting = waiting
+                waiting.add_done_callback(self._wake, context=self._context)
+                if self._cancel_error is not None and waiting.cancel(*self._cancel_error.args):
+                    self._cancel_error = None
+            else:
+                failure = RuntimeError('Task got bad yield: ' + repr(waiting))
+                loop.call_soon(self._step, failure, context=self._context)
+        finally:
+            loop._current = None
+            if self.done():
+                loop._tasks.discard(self)
+
+
 class BaseEventLoop(AbstractEventLoop):
     def __init__(self):
         self._closed = False
@@ -39,8 +191,20 @@ class BaseEventLoop(AbstractEventLoop):
         self._scheduled = []
         self._sequence = 0
         self._debug = False
+        self._tasks = set()
+        self._current = None
         self._task_factory = None
         self._exception_handler = None
+
+    def create_task(self, coro, *, name=None, context=None, **kwargs):
+        self._check_closed()
+        if self._task_factory is None:
+            return Task(coro, loop=self, name=name, context=context, **kwargs)
+        if context is not None:
+            kwargs['context'] = context
+        task = self._task_factory(self, coro, **kwargs)
+        task.set_name(name)
+        return task
 
     def create_future(self):
         return Future(loop=self)
@@ -751,7 +915,22 @@ def set_event_loop(loop):
     get_event_loop_policy().set_event_loop(loop)
 
 
+def _schedule_sleep(delay, result):
+    if _running is None:
+        return None
+    waiting = _running.create_future()
+
+    def wake():
+        if not waiting.done():
+            waiting.set_result(result)
+
+    timer = _running.call_later(delay, wake)
+    return [waiting, timer.cancel]
+
+
 Future._get_loop = get_event_loop
+Future._schedule_sleep = _schedule_sleep
+Future._task_type = Task
 
 
 class _SelectorTransport(BaseTransport):
