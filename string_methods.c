@@ -162,20 +162,38 @@ static zx_value replace(zx_value text, zx_value args, size_t count, zx_value kw)
   return zxv_join_items(pieces, replacement);
 }
 
+/* FIRST and END are unit offsets at Python character boundaries. An
+ * unbounded match need only inspect the requested end of the receiver. */
 static int endpoint(zx_value text, zx_value part, const char *name, size_t first,
-                    size_t end, int suffix) {
+                    size_t end, int suffix, int tuple) {
   if (!zxv_is_string(part)) {
-    zx_value type = py_absent(part) ? zxv_string("NoneType") : py_type_name(part);
+    zx_value type = py_type_name(part);
+    if (tuple) {
+      py_throw_val("TypeError",
+                   zx_join("tuple for ", name, " must only contain str, not ", type));
+    }
     py_throw_val("TypeError",
                  zx_join(name, " first arg must be str or a tuple of str, not ", type));
   }
-  part = input_text(part);
-  size_t width = point_count(part), after;
-  if (end < first || width > end - first) {
+  if (end < first) {
     return 0;
   }
-  size_t at = unit_offset(text, suffix ? end - width : first);
-  return match(text, at, unit_offset(text, end), part, &after);
+  part = input_text(part);
+  size_t at = first, after;
+  if (suffix) {
+    at = end;
+    for (size_t i = 0; i < (size_t)zxv_length(part);) {
+      if (at == first) {
+        return 0;
+      }
+      py_string_point(part, &i);
+      at--;
+      if (!boundary(text, (long long)at)) {
+        at--;
+      }
+    }
+  }
+  return match(text, at, end, part, &after);
 }
 
 static zx_value affix(zx_value text, zx_value args, size_t count, zx_value kw,
@@ -183,24 +201,31 @@ static zx_value affix(zx_value text, zx_value args, size_t count, zx_value kw,
   const char *name = suffix ? "endswith" : "startswith";
   positional(name, count, 1, 3, kw);
   zx_value part = zxv_get(args, zxv_number(0));
-  zx_value start = count > 1 ? zxv_get(args, zxv_number(1)) : zxv_null();
-  zx_value stop = count > 2 ? zxv_get(args, zxv_number(2)) : zxv_null();
-  long long length = (long long)point_count(text);
-  long long raw_start = py_absent(start) ? 0 : py_slice_integer(start);
-  long long raw_stop = py_absent(stop) ? length : py_slice_integer(stop);
-  size_t first = (size_t)zx_range_bound(length, raw_start, 0);
-  size_t end = (size_t)zx_range_bound(length, raw_stop, 0);
-  int inside = raw_start <= length;
+  size_t first = 0, end = (size_t)zxv_length(text);
+  if (count > 1) {
+    zx_value start = zxv_get(args, zxv_number(1));
+    zx_value stop = count > 2 ? zxv_get(args, zxv_number(2)) : zxv_null();
+    long long length = (long long)point_count(text);
+    long long raw_start = py_absent(start) ? 0 : py_slice_integer(start);
+    long long raw_stop = py_absent(stop) ? length : py_slice_integer(stop);
+    /* Starting beyond the end cannot match even an empty candidate. */
+    first = raw_start > length
+                ? end + 1
+                : unit_offset(text, (size_t)zx_range_bound(length, raw_start, 0));
+    if (raw_stop < length) {
+      end = unit_offset(text, (size_t)zx_range_bound(length, raw_stop, 0));
+    }
+  }
   if (zxv_is_array(part) && zxv_truth(zxv_get(part, zxv_string("$tuple")))) {
     for (size_t i = 0; i < (size_t)zxv_length(part); i++) {
       zx_value entry = zxv_get(part, zxv_number((double)i));
-      if (endpoint(text, entry, name, first, end, suffix) && inside) {
+      if (endpoint(text, entry, name, first, end, suffix, 1)) {
         return zxv_boolean(1);
       }
     }
     return zxv_boolean(0);
   }
-  return zxv_boolean(endpoint(text, part, name, first, end, suffix) && inside);
+  return zxv_boolean(endpoint(text, part, name, first, end, suffix, 0));
 }
 
 static zx_value method(zx_value context, zx_value args) {
