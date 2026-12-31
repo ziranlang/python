@@ -1,6 +1,6 @@
 """Helpers for decimal conversion and integer division on ZX integers."""
 import decimal
-import re
+from sys import get_int_max_str_digits
 
 
 def compute_powers(w, base, more_than, show=False):
@@ -41,37 +41,47 @@ def compute_powers(w, base, more_than, show=False):
 
 
 def int_to_decimal(n):
-    # Construction from digits is exact even under a low precision context.
-    return decimal.Decimal(int_to_decimal_string(n))
+    # ZX stores the integer coefficient directly, independent of precision.
+    return decimal.Decimal(n)
 
 
 def int_to_decimal_string(n):
-    if n < 0:
-        return '-' + int_to_decimal_string(-n)
-    # 0.30103 rounds log10(2) up. Only the most significant block can
-    # contain leading zeroes, so strip those once after joining the blocks.
-    width = n.bit_length() * 30103 // 100000 + 1
+    # Match CPython's split widths, since they determine which individual
+    # blocks are subject to a reduced integer string conversion limit.
+    bits = n.bit_length()
+    width = int(bits * 0.3010299956639812 + 1)
     # Match the CPython leaf size, including conversions under reduced digit limits.
     leaf = 1000
     if width <= leaf:
         return str(n)
+    # With an unrestricted leaf, render the exact coefficient once. A lower
+    # limit must still be checked independently on each CPython-sized leaf.
+    limit = get_int_max_str_digits()
+    if bits > 450000 or not limit or limit >= leaf:
+        return str(int_to_decimal(n))
     powers = compute_powers(width, 10, leaf)
 
     def convert(value, size):
         if size <= leaf:
             return str(value).zfill(size)
         half = size // 2
-        upper, lower = divmod(value, powers[half])
+        upper, lower = int_divmod(value, powers[half])
         return convert(upper, size - half) + convert(lower, half)
 
-    return convert(n, width).lstrip('0') or '0'
+    digits = convert(abs(n), width).lstrip('0') or '0'
+    return '-' + digits if n < 0 else digits
 
 
 def _str_to_int_inner(s):
     leaf = 2048
     if len(s) <= leaf:
         return int(s)
-    powers = compute_powers(len(s), 10, leaf)
+    limit = get_int_max_str_digits()
+    if (not limit or len(s) <= limit) and s.isascii() and s.isdigit():
+        return int(s)
+    # Each decimal shift is a multiply by 5**half and a binary shift.
+    # This keeps the operands of the multiplication smaller.
+    powers = compute_powers(len(s), 5, leaf)
 
     # ZX indexes strings by Unicode code point. Split each substring locally
     # so the leaves never have to scan the entire original string.
@@ -80,7 +90,8 @@ def _str_to_int_inner(s):
             return int(part)
         half = len(part) // 2
         lower = convert(part[-half:])
-        return convert(part[:-half]) * powers[half] + lower
+        upper = convert(part[:-half]) * powers[half]
+        return (upper << half) + lower
 
     return convert(s)
 
@@ -90,14 +101,28 @@ def int_from_string(s):
 
 
 def str_to_int(s):
-    match = re.match(r'\s*([+-]?)([0-9_]+)\s*', s)
-    if not match:
+    # CPython accepts the initial run of ASCII digits and underscores,
+    # even if more text follows. A sign must be adjacent to that run.
+    if not isinstance(s, str):
+        if isinstance(s, (bytes, bytearray, memoryview)):
+            raise TypeError('cannot use a string pattern on a bytes-like object')
+        raise TypeError("expected string or bytes-like object, got '" + type(s).__name__ + "'")
+    s = s.lstrip()
+    sign = s[:1]
+    if sign == '-' or sign == '+':
+        s = s[1:]
+    suffix = s.lstrip('0123456789_')
+    if len(suffix) == len(s):
         raise ValueError('invalid literal for int() with base 10')
-    value = int_from_string(match.group(2))
-    return -value if match.group(1) == '-' else value
+    digits = s[:-len(suffix)] if suffix else s
+    value = _str_to_int_inner(digits.replace('_', ''))
+    return -value if sign == '-' else value
 
 
 def int_divmod(a, b):
     if not b:
         raise ZeroDivisionError
-    return divmod(a, b)
+    # ZX lowers divmod to separate // and % operations. Reuse the floor
+    # quotient instead of repeating its division for the remainder.
+    quotient = a // b
+    return quotient, a - quotient * b
