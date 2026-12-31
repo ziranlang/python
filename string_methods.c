@@ -53,6 +53,23 @@ static void push(zx_value list, zx_value value) {
 
 #include "text_methods.h"
 
+/* Both split and replace consume non-overlapping, complete Python strings.
+ * seek skips matches inside a surrogate pair or its escape marker. */
+static zx_value split_literal(zx_value text, zx_value separator, long long maximum) {
+  zx_value parts = zxv_array();
+  long long first = 0, end = (long long)zxv_length(text);
+  long long width = (long long)zxv_length(separator), at;
+  while (maximum && (at = seek(text, separator, first, end, 0)) >= 0) {
+    push(parts, span(text, (size_t)first, (size_t)at));
+    first = at + width;
+    if (maximum > 0) {
+      maximum--;
+    }
+  }
+  push(parts, span(text, (size_t)first, (size_t)end));
+  return parts;
+}
+
 static zx_value split(zx_value text, zx_value args, size_t count, zx_value kw, int back,
                       int binary) {
   static const char *const names[] = {"sep", "maxsplit"};
@@ -76,48 +93,34 @@ static zx_value split(zx_value text, zx_value args, size_t count, zx_value kw, i
   if (back) {
     return rsplit(text, separator, maximum, binary);
   }
+  if (!py_absent(separator)) {
+    return split_literal(text, separator, maximum);
+  }
   zx_value result = zxv_array();
   size_t length = (size_t)zxv_length(text), at = 0;
-  if (py_absent(separator)) {
-    while (at < length) {
-      size_t next = at;
-      if (blank(py_string_point(text, &next), binary)) {
-        at = next;
-        continue;
-      }
-      size_t first = at;
-      if (maximum == 0) {
-        push(result, span(text, first, length));
-        return result;
-      }
-      do {
-        at = next;
-        if (at == length) {
-          break;
-        }
-        next = at;
-      } while (!blank(py_string_point(text, &next), binary));
-      push(result, span(text, first, at));
-      if (maximum > 0) {
-        maximum--;
-      }
+  while (at < length) {
+    size_t next = at;
+    if (blank(py_string_point(text, &next), binary)) {
+      at = next;
+      continue;
     }
-    return result;
-  }
-  size_t first = 0;
-  while (at < length && maximum != 0) {
-    size_t after;
-    if (match(text, at, length, separator, &after)) {
-      push(result, span(text, first, at));
-      first = at = after;
-      if (maximum > 0) {
-        maximum--;
+    size_t first = at;
+    if (maximum == 0) {
+      push(result, span(text, first, length));
+      return result;
+    }
+    do {
+      at = next;
+      if (at == length) {
+        break;
       }
-    } else {
-      py_string_point(text, &at);
+      next = at;
+    } while (!blank(py_string_point(text, &next), binary));
+    push(result, span(text, first, at));
+    if (maximum > 0) {
+      maximum--;
     }
   }
-  push(result, span(text, first, length));
   return result;
 }
 
@@ -138,23 +141,20 @@ static zx_value replace(zx_value text, zx_value args, size_t count, zx_value kw)
   replacement = input_text(replacement);
   long long limit =
       py_slice_integer(py_arg(args, count, 2, kw, "count", zxv_number(-1)));
+  if (zxv_length(old)) {
+    zx_value parts = split_literal(text, old, limit);
+    return zxv_length(parts) == 1 ? text : zxv_join_items(parts, replacement);
+  }
   zx_value pieces = zxv_array();
   size_t length = (size_t)zxv_length(text), first = 0, at = 0;
   while (limit != 0) {
-    size_t after;
-    if (match(text, at, length, old, &after)) {
-      push(pieces, span(text, first, at));
-      first = after;
-      if (limit > 0) {
-        limit--;
-      }
-      if (after > at) {
-        at = after;
-        continue;
-      }
-    }
+    push(pieces, span(text, first, at));
+    first = at;
     if (at == length) {
       break;
+    }
+    if (limit > 0) {
+      limit--;
     }
     py_string_point(text, &at);
   }
