@@ -37,6 +37,7 @@ FILES = {
     'os_single_path': ('mkdir', 'makedirs', 'rmdir', 'removedirs', 'chmod', 'remove', 'unlink',
                        'readlink', 'listdir', 'chdir'),
     'os_two_paths': ('rename', 'renames', 'replace', 'symlink', 'link'),
+    'os_spawn_mode': ('spawnv', 'spawnve', 'spawnvp', 'spawnvpe', 'spawnl', 'spawnle', 'spawnlp', 'spawnlpe'),
     'os_spawn': ('posix_spawn', 'posix_spawnp'),
 }
 

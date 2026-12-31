@@ -395,6 +395,22 @@ export declare function posix_spawnp(...args: any[]): any;
 
 export declare function posix_spawn(...args: any[]): any;
 
+export declare function spawnlpe(...args: any[]): any;
+
+export declare function spawnlp(...args: any[]): any;
+
+export declare function spawnle(...args: any[]): any;
+
+export declare function spawnl(...args: any[]): any;
+
+export declare function spawnvpe(...args: any[]): any;
+
+export declare function spawnvp(...args: any[]): any;
+
+export declare function spawnve(...args: any[]): any;
+
+export declare function spawnv(...args: any[]): any;
+
 export declare function link(...args: any[]): any;
 
 export declare function symlink(...args: any[]): any;

@@ -481,6 +481,14 @@ static void zx_module_init(void) {
   zxv_export("replace", zxv_bind(os_two_paths, zx("replace")));
   zxv_export("symlink", zxv_bind(os_two_paths, zx("symlink")));
   zxv_export("link", zxv_bind(os_two_paths, zx("link")));
+  zxv_export("spawnv", zxv_bind(os_spawn_mode, zx("spawnv")));
+  zxv_export("spawnve", zxv_bind(os_spawn_mode, zx("spawnve")));
+  zxv_export("spawnvp", zxv_bind(os_spawn_mode, zx("spawnvp")));
+  zxv_export("spawnvpe", zxv_bind(os_spawn_mode, zx("spawnvpe")));
+  zxv_export("spawnl", zxv_bind(os_spawn_mode, zx("spawnl")));
+  zxv_export("spawnle", zxv_bind(os_spawn_mode, zx("spawnle")));
+  zxv_export("spawnlp", zxv_bind(os_spawn_mode, zx("spawnlp")));
+  zxv_export("spawnlpe", zxv_bind(os_spawn_mode, zx("spawnlpe")));
   zxv_export("posix_spawn", zxv_bind(os_spawn, zx("posix_spawn")));
   zxv_export("posix_spawnp", zxv_bind(os_spawn, zx("posix_spawnp")));
   zxv_export("open", zxv_bind(os_descriptor, zx(0)));

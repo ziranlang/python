@@ -270,6 +270,14 @@ static Value os_spawn_environment(Value env) {
   return pairs;
 }
 
+static Value os_spawn_argv(Value argv) {
+  argv = py_to_array(argv);
+  for (size_t i = 0; i < zx_length(argv); i++) {
+    zx_set(argv, i, os_env_operand(zx_get(argv, i)));
+  }
+  return argv;
+}
+
 /* Finish Python conversions before the descriptor provider allocates the
  * native argument vectors and file actions. */
 static Value os_spawn(Value op, Value args) {
@@ -289,10 +297,7 @@ static Value os_spawn(Value op, Value args) {
   if (!zx_length(argv)) {
     py_throw_val("ValueError", zx_join(op, ": argv must not be empty"));
   }
-  argv = py_to_array(argv);
-  for (size_t i = 0; i < zx_length(argv); i++) {
-    zx_set(argv, i, os_env_operand(zx_get(argv, i)));
-  }
+  argv = os_spawn_argv(argv);
   if (!zx_length(zx_get(argv, 0))) {
     py_throw_val("ValueError", zx_join(op, ": argv first element cannot be empty"));
   }
@@ -337,4 +342,61 @@ static Value os_spawn(Value op, Value args) {
     zx_set(options, keys[i], v);
   }
   return zx_call(OS_FS, "descriptor", op, zx_list(text, argv, env, options, path));
+}
+
+/* spawnl* takes individual arguments, spawnv* takes a sequence. The 'p'
+ * variants search the requested environment, unlike posix_spawnp. */
+static Value os_spawn_mode(Value op, Value args) {
+  static const char *const keys[] = {"mode", "file", "args", "env"};
+  int vector = zx_char_code(op, 5) == 'v';
+  int search = zx_length(op) > 6 && zx_char_code(op, 6) == 'p';
+  int explicit_env = zx_char_code(op, zx_length(op) - 1) == 'e';
+  Value kw;
+  size_t n = py_split_args(args, &kw), count = vector ? 3 + explicit_env : 2;
+  if (vector && n > count) {
+    py_throw("TypeError", "too many positional arguments");
+  }
+  py_validate_keywords(kw, n < count ? n : count, keys, count);
+  Value mode = py_require_arg(args, n, 0, kw, "mode");
+  Value file = py_require_arg(args, n, 1, kw, "file");
+  Value argv, env = zx_null();
+  if (vector) {
+    argv = py_require_arg(args, n, 2, kw, "args");
+    if (explicit_env) {
+      env = py_require_arg(args, n, 3, kw, "env");
+    }
+  } else {
+    if (explicit_env) {
+      if (n <= 2) {
+        py_throw("IndexError", "tuple index out of range");
+      }
+      env = zx_get(args, --n);
+    }
+    argv = zx_array();
+    for (size_t i = 2; i < n; i++) {
+      zxv_append(argv, zx_get(args, i));
+    }
+  }
+  if (!zxv_is_array(argv)) {
+    py_throw("TypeError", "argv must be a tuple or a list");
+  }
+  if (!zx_length(argv) || !py_truth(zx_get(argv, 0))) {
+    py_throw("ValueError", "argv first element cannot be empty");
+  }
+  Value path = os_env_operand(file);
+  Value options = zx_object();
+  if (search && zx_number(zx_method(path, "indexOf", "/")) < 0) {
+    Value dirs = os_exec_path(zx("get_exec_path"), zx_list(env));
+    Value paths = zx_array();
+    for (size_t i = 0; i < zx_length(dirs); i++) {
+      Value dir = os_env_operand(zx_get(dirs, i));
+      zxv_append(paths, zx_length(dir) ? zx_join(dir, "/", path) : path);
+    }
+    zx_set(options, "paths", paths);
+  }
+  int nowait = zx_equal(mode, 1);
+  zx_set(options, "wait", zx_bool(!nowait));
+  return zx_call(
+      OS_FS, "descriptor", "posix_spawn",
+      zx_list(path, os_spawn_argv(argv), os_spawn_environment(env), options, file));
 }

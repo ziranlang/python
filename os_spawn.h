@@ -125,25 +125,64 @@ static Value os_spawn_child(Value op, Value args) {
     }
     if (!error) {
       filename = zx_get(args, 4);
-      char *path = zxv_utf8(zx_get(args, 0));
+      Value paths = zx_get(options, "paths");
+      if (py_absent(paths)) {
+        paths = zx_list(zx_get(args, 0));
+      }
       char **argv = os_spawn_vector(zx_get(args, 1));
       char **envp = py_absent(environment) ? environ : os_spawn_vector(environment);
-      if (!path || !argv || (!envp && !py_absent(environment))) {
+      if (!argv || (!envp && !py_absent(environment))) {
         error = ENOMEM;
-      } else if (zx_equal(op, "posix_spawnp")) {
-        error = posix_spawnp(&pid, path, &actions, &attr, argv, envp);
       } else {
-        error = posix_spawn(&pid, path, &actions, &attr, argv, envp);
+        error = ENOENT;
+        for (size_t i = 0; i < zx_length(paths); i++) {
+          char *path = zxv_utf8(zx_get(paths, i));
+          if (!path) {
+            error = ENOMEM;
+            break;
+          }
+          error = zx_equal(op, "posix_spawnp")
+                      ? posix_spawnp(&pid, path, &actions, &attr, argv, envp)
+                      : posix_spawn(&pid, path, &actions, &attr, argv, envp);
+          free(path);
+          if (error != ENOENT && error != ENOTDIR && error != EACCES) {
+            break;
+          }
+        }
       }
       if (!py_absent(environment)) {
         os_free_vector(envp);
       }
       os_free_vector(argv);
-      free(path);
     }
     posix_spawn_file_actions_destroy(&actions);
   }
   posix_spawnattr_destroy(&attr);
-  return error ? os_failure(error, filename) : zx(pid);
+  if (!zx_truth(zx_get(options, "wait"))) {
+    return error ? os_failure(error, filename) : zx(pid);
+  }
+  /* CPython forks before exec. A failed exec exits the child with 127. */
+  if (error) {
+    if (error == ENOENT || error == ENOTDIR || error == ENOEXEC || error == EACCES ||
+        error == E2BIG || error == ENAMETOOLONG || error == ELOOP || error == ETXTBSY) {
+      return zx(127);
+    }
+    return os_failure(error, filename);
+  }
+  int status = 0;
+  for (;;) {
+    if (waitpid(pid, &status, 0) < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return os_failure(errno, zx_null());
+    }
+    if (WIFEXITED(status)) {
+      return zx(WEXITSTATUS(status));
+    }
+    if (WIFSIGNALED(status)) {
+      return zx(-WTERMSIG(status));
+    }
+  }
 }
 #endif

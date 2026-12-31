@@ -89,3 +89,10 @@ provider and the descriptor table used by `os.pipe`. Child actions can open,
 close and duplicate descriptors. `POSIX_SPAWN_CLOSEFROM` is unavailable.
 `wait` and `waitpid` return the child PID and the raw Linux wait status.
 The provider limits waits and `pidfd_open` to children of this image.
+
+The `spawnv` and `spawnl` families use the same provider. Search variants
+use `get_exec_path` with the child's environment. `P_WAIT` returns the exit
+code or negative signal number. `P_NOWAIT` returns a PID for the caller to
+reap. When the executable cannot be started, `P_WAIT` reports status 127.
+The provider reports launch errors synchronously in `P_NOWAIT` mode because
+there is no child PID to return on failure.
