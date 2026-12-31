@@ -93,6 +93,16 @@ static void finish(Value self, int state, Value value) {
     return;
   }
   Value callbacks = zx_get(self, "$callbacks");
+  if (state == FAILED) {
+    /* An explicit loop catches the exception in its driver before rejecting
+     * the task. Restore the traceback saved as the user coroutine unwound. */
+    Value coro = zx_get(self, "$stackCoro");
+    Value trace = py_absent(coro) ? zx_null() : zx_get(coro, "$trace");
+    if (!py_absent(trace)) {
+      zx_set(value, "__traceback__", trace);
+      zx_set(coro, "$trace", zx_null());
+    }
+  }
   zx_set(self, "$state", state);
   zx_set(self, "$value", value);
   zx_set(self, "$callbacks", zx_array());
@@ -386,6 +396,58 @@ static Value get_coro(Value self, Value args) {
   return zx_get(self, "$coroutine");
 }
 
+/* Inspect the stored error directly. exception() would mark it retrieved. */
+static Value get_stack(Value self, Value args) {
+  Value kw;
+  if (py_split_args(args, &kw)) {
+    py_throw("TypeError", "get_stack() takes no positional arguments");
+  }
+  if (!py_absent(kw)) {
+    Value keys = zxv_keys(kw);
+    for (int i = 0; i < zx_length(keys); i++) {
+      Value key = zx_get(keys, i);
+      if (!zx_equal(key, "limit")) {
+        py_throw_val("TypeError",
+                     zxv_concat(zx("get_stack() got an unexpected keyword argument '"),
+                                zxv_concat(key, zx("'"))));
+      }
+    }
+  }
+  Value limit = py_arg(args, 0, 0, kw, "limit", zx_null());
+  Value frames = zx_array(), cursor = zx_null();
+  int state = state_of(self);
+  if (state == PENDING) {
+    Value coro = zx_get(self, "$stackCoro");
+    cursor = zx_get(coro, "cr_frame");
+    if (zx_equal(cursor, zx_undefined())) {
+      cursor = zx_get(coro, "gi_frame");
+    }
+    if (zx_equal(cursor, zx_undefined())) {
+      cursor = zx_get(coro, "ag_frame");
+    }
+  } else if (state == FAILED) {
+    cursor = zx_get(zx_get(self, "$value"), "__traceback__");
+  }
+  double remaining = INFINITY;
+  if (!py_absent(cursor) && !py_absent(limit)) {
+    if (!py_is_real(limit) && !zx_equal(zxv_typeof(limit), "bigint")) {
+      py_throw_val("TypeError",
+                   zxv_concat(zx("'<=' not supported between instances of '"),
+                              zxv_concat(py_type_name(limit), zx("' and 'int'"))));
+    }
+    remaining = zx_number(limit);
+  }
+  while (!py_absent(cursor) && !(remaining <= 0)) {
+    zxv_append(frames, state == FAILED ? zx_get(cursor, "tb_frame") : cursor);
+    cursor = zx_get(cursor, state == FAILED ? "tb_next" : "f_back");
+    remaining--;
+  }
+  if (state == PENDING && zx_length(frames) > 1) {
+    zx_method(frames, "reverse");
+  }
+  return frames;
+}
+
 static Value set_result(Value self, Value args) {
   if (!py_absent(zx_get(self, "$coroutine"))) {
     py_throw("RuntimeError", "Task does not support set_result operation");
@@ -575,6 +637,8 @@ static Value initialize_task(Value self, Value loop, Value coroutine, Value name
   zx_set(self, "$name", name);
   zx_set(self, "get_name", zxv_bind(get_name, self));
   zx_set(self, "get_coro", zxv_bind(get_coro, self));
+  zx_set(self, "$stackCoro", coroutine);
+  zx_set(self, "get_stack", zxv_bind(get_stack, self));
   zx_set(self, "set_name", zxv_bind(set_name, self));
   zx_set(self, "$requests", 0);
   zx_set(self, "cancelling", zxv_bind(cancelling, self));
@@ -1042,6 +1106,10 @@ static Value init_future(Value loop, Value args) {
   if (zx_length(args) == 6) {
     return initialize_task(self, loop, zx_get(args, 3), zx_get(args, 4),
                            zx_get(args, 5));
+  }
+  if (zx_length(args) == 4 && !py_absent(zx_get(args, 3))) {
+    zx_set(self, "$stackCoro", zx_get(args, 3));
+    zx_set(self, "get_stack", zxv_bind(get_stack, self));
   }
   if (!py_absent(owner) && !zx_equal(owner, loop)) {
     zx_set(self, "$owner", owner);

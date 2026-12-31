@@ -49,7 +49,10 @@ class Future:
     def __init__(self, *, loop=None):
         if loop is None and Future._get_loop is not None:
             loop = Future._get_loop()
-        init_future(self, loop, _queue_done)
+        self._init_loop(loop, None)
+
+    def _init_loop(self, loop, coro):
+        init_future(self, loop, _queue_done, coro)
         if loop is not None and Future._get_loop is not None:
             self.__await__ = self._wait_for_result
 

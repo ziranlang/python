@@ -78,7 +78,7 @@ class Task(Future):
                 raise TypeError('invalid event loop')
             self._start_task(loop, coro, name, context)
             return
-        super().__init__(loop=loop)
+        self._init_loop(loop, coro)
         self._coro = coro
         self._context = copy_context() if context is None else context
         if name is None:
