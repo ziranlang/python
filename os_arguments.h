@@ -206,3 +206,135 @@ static Value os_numeric(Value unused, Value args) {
   }
   return result;
 }
+
+static Value os_spawn_actions(Value source) {
+  Value actions = py_absent(source) ? zx_array() : py_to_array(source);
+  for (size_t i = 0; i < zx_length(actions); i++) {
+    Value item = zx_get(actions, i);
+    if (!zxv_is_array(item) || !zx_truth(zx_get(item, "$tuple")) || !zx_length(item)) {
+      py_throw("TypeError", "Each file_actions element must be a non-empty tuple");
+    }
+    int kind = wait_integer(zx_get(item, 0));
+    if (kind < 0 || kind > 3) {
+      py_throw("TypeError", "Unknown file_actions identifier");
+    }
+    if (zx_length(item) != (kind == 0 ? 5 : kind == 2 ? 3 : 2)) {
+      const char *name = kind == 0   ? "open"
+                         : kind == 1 ? "close"
+                         : kind == 2 ? "dup2"
+                                     : "closefrom";
+      py_throw_val("TypeError", zx_join("A ", name, " file_action tuple must have ",
+                                        kind == 0   ? "5"
+                                        : kind == 2 ? "3"
+                                                    : "2",
+                                        " elements"));
+    }
+    if (kind == 3) {
+      py_throw("NotImplementedError", "POSIX_SPAWN_CLOSEFROM is unavailable");
+    }
+    Value action = zx_list(kind, wait_integer(zx_get(item, 1)));
+    for (size_t j = 2; j < zx_length(item); j++) {
+      Value v = zx_get(item, j);
+      zxv_append(action, kind == 0 && j == 2 ? os_env_operand(v) : zx(wait_integer(v)));
+    }
+    zx_set(actions, i, action);
+  }
+  return actions;
+}
+
+static Value os_spawn_environment(Value env) {
+  if (py_absent(env)) {
+    return zx_null();
+  }
+  Value pairs;
+  if (py_is_map(env)) {
+    pairs = py_map_entries(env);
+  } else {
+    if (py_absent(zx_get(env, "keys")) || py_absent(zx_get(env, "__getitem__"))) {
+      py_throw("TypeError", "environment must be a mapping object");
+    }
+    pairs = py_to_array(zx_method(env, "keys"));
+    for (size_t i = 0; i < zx_length(pairs); i++) {
+      Value key = zx_get(pairs, i);
+      zx_set(pairs, i, zx_list(key, zx_method(env, "__getitem__", key)));
+    }
+  }
+  for (size_t i = 0; i < zx_length(pairs); i++) {
+    Value pair = zx_get(pairs, i);
+    Value key = os_env_operand(zx_get(pair, 0));
+    if (zx_number(zx_method(key, "indexOf", "=", 1)) >= 0) {
+      py_throw("ValueError", "illegal environment variable name");
+    }
+    zx_set(pairs, i, zx_join(key, "=", os_env_operand(zx_get(pair, 1))));
+  }
+  return pairs;
+}
+
+/* Finish Python conversions before the descriptor provider allocates the
+ * native argument vectors and file actions. */
+static Value os_spawn(Value op, Value args) {
+  static const char *const keys[] = {"file_actions", "setpgroup", "resetids", "setsid",
+                                     "setsigmask",   "setsigdef", "scheduler"};
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  if (n != 3) {
+    py_throw("TypeError", "expected three positional arguments");
+  }
+  py_validate_keywords(kw, 0, keys, 7);
+  Value path = os_filename(zx_get(args, 0)), text = os_env_operand(path);
+  Value argv = zx_get(args, 1);
+  if (!zxv_is_array(argv)) {
+    py_throw_val("TypeError", zx_join(op, ": argv must be a tuple or list"));
+  }
+  if (!zx_length(argv)) {
+    py_throw_val("ValueError", zx_join(op, ": argv must not be empty"));
+  }
+  argv = py_to_array(argv);
+  for (size_t i = 0; i < zx_length(argv); i++) {
+    zx_set(argv, i, os_env_operand(zx_get(argv, i)));
+  }
+  if (!zx_length(zx_get(argv, 0))) {
+    py_throw_val("ValueError", zx_join(op, ": argv first element cannot be empty"));
+  }
+  Value env = os_spawn_environment(zx_get(args, 2));
+  Value options = zx_object();
+  for (int i = 0; i < 7; i++) {
+    Value v = py_arg(args, n, 3 + i, kw, keys[i], zx_undefined());
+    if (zx_equal(v, zx_undefined())) {
+      continue;
+    }
+    if (!strcmp(keys[i], "file_actions")) {
+      v = os_spawn_actions(v);
+    } else if (!strcmp(keys[i], "setpgroup")) {
+      v = zx(wait_integer(v));
+    } else if (!strcmp(keys[i], "resetids") || !strcmp(keys[i], "setsid")) {
+      v = zx(py_truth(v));
+    } else if (!strcmp(keys[i], "setsigmask") || !strcmp(keys[i], "setsigdef")) {
+      if (py_absent(v)) {
+        py_throw("TypeError", "'NoneType' object is not iterable");
+      }
+      v = py_to_array(v);
+      for (size_t j = 0; j < zx_length(v); j++) {
+        int number = wait_integer(zx_get(v, j));
+        if (number < 1 || number > 64) {
+          py_throw_val("ValueError", zx_join("signal number ", py_digits(number),
+                                             " out of range [1; 64]"));
+        }
+        zx_set(v, j, number);
+      }
+    } else {
+      if (!zxv_is_array(v) || !zx_truth(zx_get(v, "$tuple")) || zx_length(v) != 2) {
+        py_throw("TypeError", "scheduler must be a tuple of two elements");
+      }
+      Value policy = zx_get(v, 0), param = zx_get(v, 1);
+      if (py_absent(param) || py_absent(os_scheduler_record) ||
+          !zx_equal(zx_get(param, "$type"), os_scheduler_record)) {
+        py_throw("TypeError", "must have a sched_param object");
+      }
+      v = zx_list(py_absent(policy) ? zx_null() : zx(wait_integer(policy)),
+                  wait_integer(zx_get(param, "sched_priority")));
+    }
+    zx_set(options, keys[i], v);
+  }
+  return zx_call(OS_FS, "descriptor", op, zx_list(text, argv, env, options, path));
+}

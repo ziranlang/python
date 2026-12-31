@@ -179,6 +179,12 @@ export declare const sysconf_names: any;
 export declare const pathconf_names: any;
 export declare const confstr_names: any;
 
+export declare function pidfd_open(...args: any[]): any;
+
+export declare function waitpid(...args: any[]): any;
+
+export declare function wait(...args: any[]): any;
+
 export declare function uname(...args: any[]): any;
 
 export declare function times(...args: any[]): any;
@@ -384,6 +390,10 @@ export declare function closerange(...args: any[]): any;
 export declare function close(...args: any[]): any;
 
 export declare function open(...args: any[]): any;
+
+export declare function posix_spawnp(...args: any[]): any;
+
+export declare function posix_spawn(...args: any[]): any;
 
 export declare function link(...args: any[]): any;
 

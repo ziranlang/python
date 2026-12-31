@@ -83,3 +83,9 @@ process providers. `nice` adjusts the calling process's priority and
 `setpriority` applies an absolute priority to the selected target. A return
 value of -1 from `nice` or `getpriority` signals failure only when the host
 sets an error. These Linux operations are unavailable in the browser.
+
+On Linux, `posix_spawn` and `posix_spawnp` share the C99 child process
+provider and the descriptor table used by `os.pipe`. Child actions can open,
+close and duplicate descriptors. `POSIX_SPAWN_CLOSEFROM` is unavailable.
+`wait` and `waitpid` return the child PID and the raw Linux wait status.
+The provider limits waits and `pidfd_open` to children of this image.

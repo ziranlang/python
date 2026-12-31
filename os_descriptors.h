@@ -298,6 +298,7 @@ static Value os_unsigned_value(uint64_t number) {
 }
 
 #include "os_linux.h"
+#include "os_spawn.h"
 #include "os_resource.h"
 #include "os_terminal.h"
 #include "os_xattr.h"
@@ -473,6 +474,24 @@ static Value os_fd_call(Value op, Value args) {
   }
   if (zx_equal(op, "uname")) {
     return os_uname();
+  }
+  if (zx_equal(op, "posix_spawn") || zx_equal(op, "posix_spawnp")) {
+    return os_spawn_child(op, args);
+  }
+  if (zx_equal(op, "wait") || zx_equal(op, "waitpid")) {
+    int any = zx_equal(op, "wait"), status = 0;
+    pid_t pid = any ? -1 : wait_integer(first);
+    int flags = any ? 0 : wait_integer(second);
+    pid_t result;
+    do {
+      result = waitpid(pid, &status, flags);
+    } while (result < 0 && errno == EINTR);
+    return result < 0 ? os_failure(errno, zx_null())
+                      : py_tuple_from_array(zx_list(result, status));
+  }
+  if (zx_equal(op, "pidfd_open")) {
+    return os_checked(
+        syscall(SYS_pidfd_open, wait_integer(first), os_default_int(second, 0)), 1);
   }
   if (zx_equal(op, "getpid")) {
     return os_checked(getpid(), 1);

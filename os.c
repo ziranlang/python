@@ -108,6 +108,9 @@ static const OsSignature descriptor_signatures[] = {
     {"setpriority", 3, 3, 3, {"which", "who", "priority"}},
     {"times", 0, 0, 0, {NULL}},
     {"uname", 0, 0, 0, {NULL}},
+    {"wait", 0, 0, 0, {NULL}},
+    {"waitpid", 2, 2, 0, {NULL}},
+    {"pidfd_open", 1, 2, 2, {"pid", "flags"}},
 };
 
 static Value os_confstr(int key) {
@@ -478,6 +481,8 @@ static void zx_module_init(void) {
   zxv_export("replace", zxv_bind(os_two_paths, zx("replace")));
   zxv_export("symlink", zxv_bind(os_two_paths, zx("symlink")));
   zxv_export("link", zxv_bind(os_two_paths, zx("link")));
+  zxv_export("posix_spawn", zxv_bind(os_spawn, zx("posix_spawn")));
+  zxv_export("posix_spawnp", zxv_bind(os_spawn, zx("posix_spawnp")));
   zxv_export("open", zxv_bind(os_descriptor, zx(0)));
   zxv_export("close", zxv_bind(os_descriptor, zx(1)));
   zxv_export("closerange", zxv_bind(os_descriptor, zx(2)));
@@ -581,6 +586,9 @@ static void zx_module_init(void) {
   zxv_export("setpriority", zxv_bind(os_descriptor, zx(100)));
   zxv_export("times", zxv_bind(os_descriptor, zx(101)));
   zxv_export("uname", zxv_bind(os_descriptor, zx(102)));
+  zxv_export("wait", zxv_bind(os_descriptor, zx(103)));
+  zxv_export("waitpid", zxv_bind(os_descriptor, zx(104)));
+  zxv_export("pidfd_open", zxv_bind(os_descriptor, zx(105)));
   os_confstr_names =
       os_config_names(confstr_names, sizeof confstr_names / sizeof *confstr_names);
   zxv_export("confstr_names", os_confstr_names);

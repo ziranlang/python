@@ -37,6 +37,7 @@ FILES = {
     'os_single_path': ('mkdir', 'makedirs', 'rmdir', 'removedirs', 'chmod', 'remove', 'unlink',
                        'readlink', 'listdir', 'chdir'),
     'os_two_paths': ('rename', 'renames', 'replace', 'symlink', 'link'),
+    'os_spawn': ('posix_spawn', 'posix_spawnp'),
 }
 
 
@@ -59,6 +60,7 @@ DESCRIPTORS = (
     'chown', 'lchown', 'fchown', 'get_terminal_size',
     'sched_getparam', 'sched_setparam', 'sched_setscheduler', 'sched_setaffinity',
     'statvfs', 'fstatvfs', 'nice', 'setpriority', 'times', 'uname',
+    'wait', 'waitpid', 'pidfd_open',
 )
 
 
