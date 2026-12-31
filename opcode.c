@@ -11,15 +11,19 @@ static double integer(Value value, int long_argument) {
   if (py_is_float(value)) {
     py_throw("TypeError", "object cannot be interpreted as an integer");
   }
-  if (!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean") &&
-      !zx_equal(zxv_typeof(value), "bigint")) {
+  if (zxv_is_number(value)) {
+    return zxv_as_number(value);
+  }
+  Value kind = zxv_typeof(value);
+  if (!zx_equal(kind, "boolean") && !zx_equal(kind, "bigint")) {
     Value method = py_absent(value) ? zx_undefined() : zx_get(value, "__index__");
     if (!zx_equal(zxv_typeof(method), "function")) {
       py_throw("TypeError", "object cannot be interpreted as an integer");
     }
     value = zx_method(value, "__index__");
+    kind = zxv_typeof(value);
   }
-  if (zx_equal(zxv_typeof(value), "bigint")) {
+  if (zx_equal(kind, "bigint")) {
     char *text = py_cstr(value, NULL);
     int negative = text[0] == '-';
     const char *digits = text + negative;
@@ -42,8 +46,7 @@ static double integer(Value value, int long_argument) {
     free(text);
     return number;
   }
-  if (py_is_float(value) ||
-      (!zxv_is_number(value) && !zx_equal(zxv_typeof(value), "boolean"))) {
+  if (py_is_float(value) || (!zxv_is_number(value) && !zx_equal(kind, "boolean"))) {
     py_throw("TypeError", "__index__ returned non-int");
   }
   double number = zx_number(value);
@@ -62,14 +65,18 @@ static int opcode_argument(Value value) {
 }
 
 static Value classify(Value mask, Value args) {
-  Value kw;
-  size_t n = py_split_args(args, &kw);
-  const char *const names[] = {"opcode"};
-  py_validate_keywords(kw, n, names, 1);
-  if (n > 1) {
-    py_throw("TypeError", "expected one argument");
+  Value value = zx_get(args, 0);
+  if (zxv_length(args) != 1 || !zxv_is_number(value)) {
+    Value kw;
+    size_t n = py_split_args(args, &kw);
+    const char *const names[] = {"opcode"};
+    py_validate_keywords(kw, n, names, 1);
+    if (n > 1) {
+      py_throw("TypeError", "expected one argument");
+    }
+    value = py_require_arg(args, n, 0, kw, "opcode");
   }
-  int op = opcode_argument(py_require_arg(args, n, 0, kw, "opcode"));
+  int op = opcode_argument(value);
   unsigned flags = op >= 0 && op < 268 ? opcode_flags[op] : 0;
   return zx_bool((flags & 128) && (flags & (unsigned)zx_number(mask)));
 }
