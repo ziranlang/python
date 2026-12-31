@@ -799,7 +799,11 @@ settles. Implicit tasks keep the existing C99 gather implementation. The running
 loop is cleared on every exit, including callback failures, independently of
 the policy’s default loop. Tasks created inside `asyncio.run()`
 use the existing C99 scheduler. No other event library or host thread is
-required. Eager execution and executor threads remain unsupported.
+required. With `eager_start=True` on a running explicit loop the first task
+step runs in its own context before construction returns. Nested steps restore
+the parent task. A task that finishes in this step drops its coroutine from
+`get_coro()`. Eager execution on the implicit scheduler, public eager factory
+exports and executor threads remain unsupported.
 
 # Application-provided executors
 

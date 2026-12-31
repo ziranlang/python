@@ -110,7 +110,7 @@ def wrap_future(future, *, loop=None):
 
 
 class Task(Future):
-    def __init__(self, coro, *, loop=None, name=None, context=None):
+    def __init__(self, coro, *, loop=None, name=None, context=None, eager_start=False):
         global _next_task
         if not iscoroutine(coro):
             raise TypeError('a coroutine was expected, got ' + repr(coro))
@@ -119,6 +119,8 @@ class Task(Future):
         if not isinstance(loop, BaseEventLoop):
             if loop is not _task_loop():
                 raise TypeError('invalid event loop')
+            if eager_start:
+                raise NotImplementedError('eager start requires an explicit loop')
             self._start_task(loop, coro, name, context)
             return
         self._init_loop(loop, coro)
@@ -139,8 +141,21 @@ class Task(Future):
         self.set_result = self._no_result
         self.set_exception = self._no_exception
         self.cancel = self._request_cancel
-        loop.call_soon(self._step, context=self._context)
-        loop._tasks.add(self)
+        if eager_start and loop.is_running():
+            # The first step can start more tasks before returning to its
+            # caller. Keep each parent visible again after its child yields.
+            loop._tasks.add(self)
+            try:
+                self._context.run(self._step)
+            except BaseException:
+                loop._tasks.discard(self)
+                raise
+            finally:
+                if self.done():
+                    self._coro = None
+        else:
+            loop.call_soon(self._step, context=self._context)
+            loop._tasks.add(self)
 
     def _no_result(self, value):
         raise RuntimeError('Task does not support set_result operation')
@@ -192,6 +207,7 @@ class Task(Future):
         if self._cancel_error is not None:
             error = self._cancel_error
             self._cancel_error = None
+        previous = loop._current
         loop._current = self
         try:
             if error is None:
@@ -221,7 +237,7 @@ class Task(Future):
                 failure = RuntimeError('Task got bad yield: ' + repr(waiting))
                 loop.call_soon(self._step, failure, context=self._context)
         finally:
-            loop._current = None
+            loop._current = previous
             if self.done():
                 loop._tasks.discard(self)
 
