@@ -10,7 +10,7 @@ from asyncio import current_task as _current, all_tasks as _all, create_task as 
 from asyncio import ensure_future as _ensure, iscoroutine, isfuture
 from contextvars import copy_context
 from asyncio import AbstractServer, BaseTransport, BufferedProtocol, CancelledError, sleep
-from asyncio import InvalidStateError, gather
+from asyncio import InvalidStateError, gather, StreamReader, StreamReaderProtocol, StreamWriter
 from asyncio import DatagramTransport, ReadTransport, Transport, WriteTransport
 from collections import deque
 from heapq import heappop, heappush
@@ -32,6 +32,46 @@ def get_running_loop():
     if Future._running_loop is not None:
         return Future._running_loop
     return _task_loop()
+
+
+async def run(main, *, debug=None, loop_factory=None):
+    with Runner(debug=debug, loop_factory=loop_factory) as runner:
+        return runner.run(main)
+
+
+async def open_connection(host=None, port=None, *, limit=65536, **kwargs):
+    loop = get_running_loop()
+    reader = StreamReader(limit=limit, loop=loop)
+    protocol = StreamReaderProtocol(reader, loop=loop)
+    transport, _ = await loop.create_connection(lambda: protocol, host, port, **kwargs)
+    return reader, StreamWriter(transport, protocol, reader, loop)
+
+
+async def open_unix_connection(path=None, *, limit=65536, **kwargs):
+    loop = get_running_loop()
+    reader = StreamReader(limit=limit, loop=loop)
+    protocol = StreamReaderProtocol(reader, loop=loop)
+    transport, _ = await loop.create_unix_connection(lambda: protocol, path, **kwargs)
+    return reader, StreamWriter(transport, protocol, reader, loop)
+
+
+def _stream_factory(loop, callback, limit):
+    def protocol():
+        reader = StreamReader(limit=limit, loop=loop)
+        return StreamReaderProtocol(reader, callback, loop=loop)
+    return protocol
+
+
+async def start_server(client_connected_cb, host=None, port=None, *, limit=65536, **kwargs):
+    loop = get_running_loop()
+    factory = _stream_factory(loop, client_connected_cb, limit)
+    return await loop.create_server(factory, host, port, **kwargs)
+
+
+async def start_unix_server(client_connected_cb, path=None, *, limit=65536, **kwargs):
+    loop = get_running_loop()
+    factory = _stream_factory(loop, client_connected_cb, limit)
+    return await loop.create_unix_server(factory, path, **kwargs)
 
 
 _next_task = 0
