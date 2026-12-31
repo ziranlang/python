@@ -409,14 +409,16 @@ class BaseEventLoop(AbstractEventLoop):
         _check_stream_options(ssl, None, ssl_handshake_timeout, ssl_shutdown_timeout)
         return await self._connect_stream(protocol_factory, sock)
 
-    async def _connect_stream(self, factory, sock):
+    def _connect_stream(self, factory, sock):
+        # The public coroutine owns setup. Only the connection waiter needs
+        # a suspended frame, including its close-on-failure handler.
         if sock.type != SOCK_STREAM:
             raise ValueError('A Stream Socket was expected, got ' + repr(sock))
         sock.setblocking(False)
         protocol = factory()
         waiter = self.create_future()
         transport = self._make_socket_transport(sock, protocol, waiter)
-        return await self._connected_transport(transport, protocol, waiter)
+        return self._connected_transport(transport, protocol, waiter)
 
     def _make_socket_transport(self, sock, protocol, waiter=None, *, extra=None, server=None):
         raise NotImplementedError()
@@ -1244,7 +1246,7 @@ Future._task_type = Task
 class _SelectorTransport(BaseTransport):
     def _start(self, loop, resource, protocol, waiter, watch=True):
         self._loop = loop
-        self._protocol = protocol
+        self.set_protocol(protocol)
         self._io = resource
         self._fd = resource.fileno()
         self._closing = False
@@ -1336,17 +1338,22 @@ class _ReadPipe(_ReadControl, _Pipe, ReadTransport):
         self._finish()
 
 
+_DEFAULT_HIGH_WATER = 65536
+
+
 class _FlowControl:
     def _init_limits(self):
         self._blocked = False
-        self.set_write_buffer_limits()
+        # A newly constructed transport has no buffered data.
+        self._low = _DEFAULT_HIGH_WATER // 4
+        self._high = _DEFAULT_HIGH_WATER
 
     def get_write_buffer_limits(self):
         return self._low, self._high
 
     def set_write_buffer_limits(self, high=None, low=None):
         if high is None:
-            high = 65536 if low is None else 4 * low
+            high = _DEFAULT_HIGH_WATER if low is None else 4 * low
         if low is None:
             low = high // 4
         if not high >= low >= 0:
@@ -1604,11 +1611,11 @@ class _SocketTransport(_FlowControl, _SelectorTransport):
         self._extra = {} if extra is None else extra
         self._extra['socket'] = _TransportSocket(sock)
         self._extra['sockname'] = sock.getsockname()
-        try:
-            peer = sock.getpeername()
-        except OSError:
-            peer = None
-        self._extra['peername'] = peer
+        if 'peername' not in self._extra:
+            try:
+                self._extra['peername'] = sock.getpeername()
+            except OSError:
+                self._extra['peername'] = None
 
 
 class _Stream(_ReadControl, _SocketTransport, Transport):
@@ -1617,10 +1624,14 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
         self._socket_info(sock, extra)
         self._empty_waiter = None
         self._eof = False
-        self._queue = deque()
+        self._queue = None
         self._size = 0
         self._init_limits()
         self._start(loop, sock, protocol, waiter)
+
+    def set_protocol(self, protocol):
+        self._buffered = isinstance(protocol, BufferedProtocol)
+        self._protocol = protocol
 
     def _lost(self, error):
         try:
@@ -1636,7 +1647,7 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
         if not self.is_reading():
             return
         protocol = self._protocol
-        buffered = isinstance(protocol, BufferedProtocol)
+        buffered = self._buffered
         try:
             if buffered:
                 buffer = protocol.get_buffer(-1)
@@ -1667,13 +1678,15 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
         if self._empty_waiter is not None:
             raise RuntimeError('Empty waiter is already set')
         reading = self.is_reading()
-        self.pause_reading()
+        if reading:
+            self.pause_reading()
         self._empty_waiter = loop.create_future()
         # CPython enters the transfer's cleanup scope only after the queue
         # drains. Cancellation during the drain leaves the transport paused.
-        if not self._queue:
+        if self._queue:
+            await self._empty_waiter
+        else:
             self._empty_waiter.set_result(None)
-        await self._empty_waiter
         try:
             return await loop.sock_sendfile(self._io, file, offset, count, fallback=False)
         finally:
@@ -1706,6 +1719,8 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
                 return
             if sent:
                 view = view[sent:]
+            if self._queue is None:
+                self._queue = deque()
             self._loop.add_writer(self._fd, self._flush)
         self._queue.append(view)
         self._size += len(view)
