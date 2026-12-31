@@ -103,25 +103,31 @@ static Value classify(Value mask, Value args) {
 }
 
 static Value effect(Value operand_limits, Value args) {
-  Value kw;
   size_t n = zxv_length(args);
-  /* With both positional slots filled, only a keyword record can occupy
-   * the third slot. Keep the usual split for omitted or padded arguments. */
-  Value last = n == 3 ? zx_get(args, 2) : zx_undefined();
-  if (n == 3 && !py_absent(last) && zx_equal(zxv_typeof(last), "object") &&
-      !py_absent(kw = zx_get(last, "$keywords"))) {
-    n = 2;
-  } else {
-    n = py_split_args(args, &kw);
-  }
   Value jump = zx_null();
-  if (!py_absent(kw)) {
-    Value keys = zxv_keys(kw);
-    if (zxv_length(keys)) {
-      if (zxv_length(keys) != 1 || !zx_equal(zx_get(keys, 0), "jump")) {
-        py_throw("TypeError", "unexpected keyword argument");
+  /* Strip padding, then inspect the last slot once. The keyword envelope
+   * and its payload are records, so their truth tests do not inspect the
+   * Python values inside (including jump=False and jump=None). */
+  Value last = zx_undefined();
+  while (n) {
+    last = zx_get(args, n - 1);
+    if (!zx_equal(last, zx_undefined())) {
+      break;
+    }
+    n--;
+  }
+  if (zx_truth(last) && zx_equal(zxv_typeof(last), "object")) {
+    Value kw = zx_get(last, "$keywords");
+    if (zx_truth(kw)) {
+      n--;
+      Value keys = zxv_keys(kw);
+      size_t count = zxv_length(keys);
+      if (count) {
+        if (count != 1 || !zx_equal(zx_get(keys, 0), "jump")) {
+          py_throw("TypeError", "unexpected keyword argument");
+        }
+        jump = zx_get(kw, "jump");
       }
-      jump = zx_get(kw, "jump");
     }
   }
   if (n < 1 || n > 2) {
