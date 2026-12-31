@@ -207,6 +207,12 @@ class _Reader:
 
     def read(self, context='object', target=None, key=None):
         code = self._byte(True)
+        # A fixed-width integer cannot refer back to its own slot.
+        if code & 127 == ord('i'):
+            value = self._int()
+            if code & 128:
+                self.refs.append(value)
+            return value
         tag = chr(code & 127)
         if tag == '0':
             if context == 'dict':
@@ -242,8 +248,6 @@ class _Reader:
         return value
 
     def _payload(self, tag, slot):
-        if tag == 'i':
-            return self._int()
         if tag == 'I':
             return _struct.unpack('<q', self._take(8))[0]
         if tag == 'l':
@@ -303,8 +307,21 @@ class _Reader:
         return value
 
 
+def _buffer(data):
+    if type(data) is not bytes:
+        try:
+            view = memoryview(data)
+        except TypeError:
+            raise TypeError("a bytes-like object is required, not '" + type(data).__name__ + "'") from None
+        with view:
+            if not view.c_contiguous:
+                raise BufferError('memoryview: underlying buffer is not C-contiguous')
+            data = view.tobytes()
+    return data
+
+
 def loads(bytes, /, *, allow_code=True):
-    with _io.BytesIO(bytes) as stream:
+    with _io.BytesIO(_buffer(bytes)) as stream:
         return _Reader(stream, allow_code, True).finish()
 
 
