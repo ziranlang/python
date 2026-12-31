@@ -333,7 +333,19 @@ static Value erase_bytes(Value self, Value args) {
   if (zx_truth(zx_get(self, "$exports"))) {
     py_throw("BufferError", "Existing exports of data: object cannot be re-sized");
   }
-  Value data = zx_get(self, "$data"), kept = zx_array();
+  Value data = zx_get(self, "$data");
+  if (step == 1) {
+    /* A reversed contiguous slice has already been put in ascending order.
+     * Avoid materializing the removed bytes when we keep only a short end. */
+    if (remaining > n / 2 && (next == 0 || next + remaining == n)) {
+      zx_set(self, "$data", zxv_range(data, next ? 0 : remaining, n - remaining));
+    } else {
+      zxv_splice(data, next, remaining, zx_undefined());
+    }
+    zx_set(self, "$count", n - remaining);
+    return zx_null();
+  }
+  Value kept = zx_array();
   for (int i = 0; i < n; i++) {
     if (remaining && i == next) {
       remaining--;
