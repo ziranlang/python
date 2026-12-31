@@ -50,9 +50,15 @@ def _generate_suggestions(candidates, item, /):
     target = item.encode('utf-8')
     best = None
     for candidate in candidates:
-        if item == candidate:
+        # Ties keep the first name. The current winner has already been encoded
+        # and scored, so repeated references cannot improve the result.
+        if candidate is best or item == candidate:
             continue
         name = candidate.encode('utf-8')
+        # Distinct names cost at least one edit. Still encode every new name
+        # because a later lone surrogate must raise even after a close match.
+        if best is not None and score == 1:
+            continue
         limit = (len(name) + len(target) + 3) // 3
         if best is not None:
             limit = min(limit, score - 1)
