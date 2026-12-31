@@ -801,6 +801,23 @@ the policy’s default loop. Tasks created inside `asyncio.run()`
 use the existing C99 scheduler. No other event library or host thread is
 required. Eager execution and executor threads remain unsupported.
 
+# Application-provided executors
+
+`library/concurrent/futures` adapts CPython 3.13.5
+`Lib/concurrent/futures/_base.py` and `Lib/concurrent/futures/__init__.py`
+(Brian Quinlan, [PSF license](LICENSE-CPython.txt)). The selector bridge
+follows `Lib/asyncio/base_events.py` and `Lib/asyncio/futures.py`. The C99
+asyncio Future queues callbacks on its loop, while executor futures invoke
+callbacks immediately and distinguish cancellation from acknowledgement.
+The bridge uses `call_soon_threadsafe` and the loop's own future factory
+so a submission that finishes inline still resumes its consumer on the loop.
+
+Executor subclasses provide scheduling. Futures use the existing clock and
+sleep functions for finite timeouts. The single Python interpreter cannot
+wait indefinitely for work requiring another Python thread. Such a pending
+read raises `NotImplementedError`. The default worker pool, thread and
+process executors and cross-thread synchronization are unsupported.
+
 # Live weak references and explicit finalizers
 
 `library/_weakref.py` shares the Python adapter’s existing reference wrapper

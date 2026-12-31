@@ -10,6 +10,7 @@ from asyncio import current_task as _current, all_tasks as _all, create_task as 
 from asyncio import ensure_future as _ensure, iscoroutine, isfuture
 from contextvars import copy_context
 from asyncio import AbstractServer, BaseTransport, BufferedProtocol, CancelledError, sleep
+from asyncio import InvalidStateError
 from asyncio import DatagramTransport, ReadTransport, Transport, WriteTransport
 from collections import deque
 from heapq import heappop, heappush
@@ -63,6 +64,49 @@ def ensure_future(coro_or_future, *, loop=None):
     if isinstance(owner, BaseEventLoop) and iscoroutine(coro_or_future):
         return owner.create_task(coro_or_future)
     return _ensure(coro_or_future, loop=loop)
+
+
+def wrap_future(future, *, loop=None):
+    if isfuture(future):
+        return future
+    # A submitted Future has already loaded its package. Keep selectors
+    # independent of executor and logging code when no executor is used.
+    import concurrent
+    futures = getattr(concurrent, 'futures', None)
+    if futures is None or not isinstance(future, futures.Future):
+        raise AssertionError(f'concurrent.futures.Future is expected, got {future!r}')
+    if loop is None:
+        loop = get_event_loop()
+    target = loop.create_future()
+
+    def check_cancel(done):
+        if done.cancelled():
+            future.cancel()
+
+    def transfer(source):
+        if target.cancelled():
+            return
+        if source.cancelled():
+            target.cancel()
+            return
+        error = source.exception()
+        if error is None:
+            target.set_result(source.result())
+        else:
+            if type(error) is futures.CancelledError:
+                error = CancelledError(*error.args).with_traceback(error.__traceback__)
+            elif type(error) is futures.InvalidStateError:
+                error = InvalidStateError(*error.args).with_traceback(error.__traceback__)
+            target.set_exception(error)
+
+    def completed(source):
+        # Even an already finished submission must cross the loop's ready queue.
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(transfer, source)
+
+    target.add_done_callback(check_cancel)
+    future.add_done_callback(completed)
+    return target
 
 
 class Task(Future):
@@ -207,6 +251,14 @@ class BaseEventLoop(AbstractEventLoop):
 
     def create_future(self):
         return Future(loop=self)
+
+    def run_in_executor(self, executor, func, *args):
+        self._check_closed()
+        if self._debug:
+            self._check_callback(func, 'run_in_executor')
+        if executor is None:
+            raise NotImplementedError('the default executor requires worker threads')
+        return wrap_future(executor.submit(func, *args), loop=self)
 
     async def create_server(self, protocol_factory, host=None, port=None, *, family=0,
                             flags=1, sock=None, backlog=100, ssl=None, reuse_address=None,
