@@ -299,29 +299,47 @@ static Value next_record(Value unused, Value args) {
   return pending;
 }
 
-/* Consume complete words only, up to the declared number of children. A
- * partial record or any other tag remains for the recursive decoder. */
-static Value read_words(Value unused, Value args) {
+/* Leave a partial record, unresolved reference or nested object at its tag.
+ * The recursive reader owns diagnostics and fixups for unfinished tuples. */
+static Value read_items(Value unused, Value args) {
   (void)unused;
-  Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
-  Value values = zx_get(args, 1), refs = zx_get(args, 2);
-  size_t length = (size_t)zx_length(data), start = (size_t)zx_number(zx_get(cursor, 1));
-  size_t limit = (size_t)zx_number(zx_get(args, 3)), at = start;
-  while (limit && at + 5 <= length) {
-    int tag = (int)zx_number(zx_get(data, at));
-    if ((tag & 127) != 'i') {
+  Value reader = zx_get(args, 0), values = zx_get(args, 1), pending = zx_get(args, 3);
+  Value cursor = zx_get(reader, "stream"), data = zx_get(cursor, 0),
+        refs = zx_get(reader, "refs");
+  size_t length = (size_t)zx_length(data), at = (size_t)zx_number(zx_get(cursor, 1));
+  size_t count = (size_t)zx_length(values), total = (size_t)zx_number(zx_get(args, 2));
+  while (count < total && at < length) {
+    int code = (int)zx_number(zx_get(data, at)), tag = code & 127;
+    Value item;
+    if (tag == 'i' || tag == 'r') {
+      if (length - at < 5) {
+        break;
+      }
+      item = WORD_AT(data, at + 1);
+      if (tag == 'r') {
+        double index = zx_number(item);
+        if (index < 0 || index >= zx_length(refs)) {
+          break;
+        }
+        item = zx_get(refs, index);
+        if (zxv_same(item, pending)) {
+          break;
+        }
+      } else if (code & 128) {
+        zxv_append(refs, item);
+      }
+      at += 5;
+    } else if (tag == 'N' || tag == 'T' || tag == 'F') {
+      item = tag == 'N' ? zx_null() : zx_bool(tag == 'T');
+      at++;
+    } else {
       break;
     }
-    Value item = WORD_AT(data, at + 1);
     zxv_append(values, item);
-    if (tag & 128) {
-      zxv_append(refs, item);
-    }
-    at += 5;
-    limit--;
+    count++;
   }
   zx_set(cursor, 1, at);
-  return zx((at - start) / 5);
+  return zx(count);
 }
 
 #undef WORD_AT
@@ -337,5 +355,5 @@ static void zx_module_init(void) {
   zxv_export("take", zxv_bind(take, zx_undefined()));
   zxv_export("read_byte", zxv_bind(read_byte, zx_undefined()));
   zxv_export("read_int", zxv_bind(read_int, zx_undefined()));
-  zxv_export("read_words", zxv_bind(read_words, zx_undefined()));
+  zxv_export("read_items", zxv_bind(read_items, zx_undefined()));
 }

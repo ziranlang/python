@@ -284,24 +284,21 @@ def _read_payload(reader, tag, slot):
         else:
             text = raw.decode('latin-1')
         return _sys.intern(text) if tag in ('A', 'Z', 't') else text
-    if tag in ('(', ')'):
-        n = _read_byte(reader) if tag == ')' else _size(reader, 'tuple')
+    if tag in ('(', ')', '['):
+        is_list = tag == '['
         values = []
-        if reader.buffered:
-            _marshal_records.read_words(reader.stream, values, reader.refs, n)
-        for i in range(len(values), n):
-            values.append(_read(reader, 'tuple'))
-        return tuple(values)
-    if tag == '[':
-        values = []
-        if slot is not None:
+        if is_list and slot is not None:
             reader.refs[slot] = values
-        n = _size(reader, 'list')
-        if reader.buffered:
-            _marshal_records.read_words(reader.stream, values, reader.refs, n)
-        for i in range(len(values), n):
-            values.append(_read(reader, 'list', values, i))
-        return values
+        context = 'list' if is_list else 'tuple'
+        n = _read_byte(reader) if tag == ')' else _size(reader, context)
+        buffered = reader.buffered
+        i = _marshal_records.read_items(reader, values, n, _pending) if buffered else 0
+        while i < n:
+            values.append(_read(reader, context, values if is_list else None, i))
+            i += 1
+            if buffered and n - i >= 16:
+                i = _marshal_records.read_items(reader, values, n, _pending)
+        return values if is_list else tuple(values)
     if tag == '{':
         mapping = {}
         if slot is not None:
