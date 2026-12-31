@@ -270,13 +270,14 @@ class Tokenizer:
         self.index = 0
         self.next = None
         self.__next()
-    def __next(self):
+    def get(self):
+        this = self.next
         index = self.index
         try:
             char = self.decoded_string[index]
         except IndexError:
             self.next = None
-            return
+            return this
         if char == "\\":
             index += 1
             try:
@@ -286,15 +287,13 @@ class Tokenizer:
                             self.string, len(self.string) - 1) from None
         self.index = index + 1
         self.next = char
+        return this
+    __next = get
     def match(self, char):
         if char == self.next:
             self.__next()
             return True
         return False
-    def get(self):
-        this = self.next
-        self.__next()
-        return this
     def getwhile(self, n, charset):
         result = ''
         for _ in range(n):
@@ -533,7 +532,9 @@ def _parse(source, state, verbose, nested, first=False):
     subpattern = SubPattern(state)
 
     # precompute constants into local variables
-    subpatternappend = subpattern.append
+    data = subpattern.data
+    subpatternappend = data.append
+    unpack = False
     sourceget = source.get
     sourcematch = source.match
     _len = len
@@ -890,6 +891,8 @@ def _parse(source, state, verbose, nested, first=False):
                 assert group is None
                 subpatternappend((ATOMIC_GROUP, p))
             else:
+                if group is None and not add_flags and not del_flags:
+                    unpack = True
                 subpatternappend((SUBPATTERN, (group, add_flags, del_flags, p)))
 
         elif this == "^":
@@ -901,13 +904,15 @@ def _parse(source, state, verbose, nested, first=False):
         else:
             raise AssertionError("unsupported special character %r" % (char,))
 
-    # unpack non-capturing groups
-    for i in range(len(subpattern) - 1, -1, -1):
-        op, av = subpattern[i]
+    # Only unscoped non-capturing groups need flattening after repeats.
+    if not unpack:
+        return subpattern
+    for i in range(len(data) - 1, -1, -1):
+        op, av = data[i]
         if op is SUBPATTERN:
             group, add_flags, del_flags, p = av
             if group is None and not add_flags and not del_flags:
-                subpattern.data[i: i+1] = p.data
+                data[i: i+1] = p.data
 
     return subpattern
 

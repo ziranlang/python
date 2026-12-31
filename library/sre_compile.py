@@ -303,6 +303,15 @@ def _charset_runs(pages, order):
     return runs
 
 
+# ASCII letters share their lowercase mapping in both case modes. Unicode
+# also includes equivalents outside ASCII, derived from the same case table.
+_ASCII_EXTRAS = [key for key in _EXTRA_CASES if key < 128]
+
+
+def _ascii_cased(lo, hi):
+    return lo <= 90 and hi >= 65 or lo <= 122 and hi >= 97
+
+
 def _optimize_charset(charset, iscased=None, fixup=None, fixes=None):
     # Keep Latin-1 directly accessible and allocate higher BMP pages on demand.
     out = []
@@ -333,6 +342,30 @@ def _optimize_charset(charset, iscased=None, fixup=None, fixes=None):
         elif op is RANGE:
             lo, hi = av
             stop = min(hi + 1, 0x10000)
+            if fixup and 0 <= lo <= hi < 128 and (
+                    (fixup is _sre.ascii_tolower and iscased is _sre.ascii_iscased
+                     and fixes is None) or
+                    (fixup is _sre.unicode_tolower and iscased is _sre.unicode_iscased
+                     and fixes is _EXTRA_CASES)):
+                # Copy unchanged spans on either side of A-Z, shifting just
+                # the intersection with A-Z into the lowercase span.
+                if lo < 65:
+                    end = min(stop, 65)
+                    latin[lo:end] = b'\x01' * (end - lo)
+                if lo <= 90 and hi >= 65:
+                    start = max(lo, 65) + 32
+                    end = min(stop, 91) + 32
+                    latin[start:end] = b'\x01' * (end - start)
+                if hi > 90:
+                    start = max(lo, 91)
+                    latin[start:stop] = b'\x01' * (stop - start)
+                hascased = hascased or _ascii_cased(lo, hi)
+                if fixes:
+                    for key in _ASCII_EXTRAS:
+                        if latin[key]:
+                            for k in fixes[key]:
+                                _charset_page(pages, k >> 8)[k & 255] = 1
+                continue
             if fixup:
                 for i in map(fixup, range(lo, stop)):
                     if i < 256:
@@ -532,7 +565,10 @@ def _get_charset_prefix(pattern, flags):
                 elif op is RANGE:
                     if av[1] > 0xffff:
                         return None
-                    if any(map(iscased, range(av[0], av[1]+1))):
+                    if av[1] < 128:
+                        if _ascii_cased(*av):
+                            return None
+                    elif any(map(iscased, range(av[0], av[1]+1))):
                         return None
         return charset
     return None
