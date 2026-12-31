@@ -251,7 +251,7 @@ static Value file_text(Value bytes) {
   return zx_get(result, 1);
 }
 
-static Value read_data(Value self, Value args, int line) {
+static Value read_data(Value self, Value args, int line, Value dest) {
   check_arity(args, 0, 1);
   PyFile *entry = require_file(self);
   if (!entry->readable) {
@@ -269,7 +269,9 @@ static Value read_data(Value self, Value args, int line) {
   }
   Value size = zx_get(args, 0);
   long limit = py_absent(size) ? -1 : integer_arg(size);
-  Value bytes = zx_array();
+  int into = !py_absent(dest);
+  Value bytes = into ? zx_get(dest, "$data") : zx_array();
+  size_t start = into ? zx_number(zx_get(dest, "$start")) : 0;
   size_t count = 0;
   long units = 0;
   while (limit < 0 || units < limit) {
@@ -284,7 +286,7 @@ static Value read_data(Value self, Value args, int line) {
       }
       c = '\n';
     }
-    zx_set(bytes, count++, c);
+    zx_set(bytes, start + count++, c);
     if (!entry->binary && c >= 0xc0) {
       int remaining = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
       while (remaining--) {
@@ -326,15 +328,25 @@ static Value read_data(Value self, Value args, int line) {
     }
   }
   stream_position(entry);
+  if (into) {
+    return zx(count);
+  }
   return entry->binary ? zxv_new_bytes(bytes) : file_text(bytes);
 }
 
 static Value read_file(Value self, Value args) {
-  return read_data(self, args, 0);
+  return read_data(self, args, 0, zx_null());
+}
+
+static Value readinto_file(Value self, Value args) {
+  check_arity(args, 1, 1);
+  Value dest = zx_get(args, 0);
+  py_check_readinto(dest, zx("readinto"), zx_truth(zx_get(self, "$raw")));
+  return read_data(self, zx_list(zx_get(dest, "$count")), 0, dest);
 }
 
 static Value readline_file(Value self, Value args) {
-  return read_data(self, args, 1);
+  return read_data(self, args, 1, zx_null());
 }
 
 static Value next_file_line(Value self, Value args) {
@@ -862,6 +874,9 @@ static Value open_file(Value from_os, Value args) {
   zx_set(self, "writable", zxv_bind(writable_file, self));
   zx_set(self, "seekable", zxv_bind(seekable_file, self));
   zx_set(self, "read", zxv_bind(read_file, self));
+  if (binary) {
+    zx_set(self, "readinto", zxv_bind(readinto_file, self));
+  }
   zx_set(self, "readline", zxv_bind(readline_file, self));
   zx_set(self, "write", zxv_bind(write_file, self));
   zx_set(self, "seek", zxv_bind(seek_file, self));

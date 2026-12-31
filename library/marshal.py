@@ -188,9 +188,33 @@ def dump(value, file, version=version, /, *, allow_code=True):
     return file.write(dumps(value, version, allow_code=allow_code))
 
 
+class _FileReader:
+    """After the read(0) probe, marshal uses writable views for file input."""
+    def __init__(self, file):
+        self.file = file
+
+    def read(self, n):
+        data = bytearray(n)
+        count = _operator.index(self.file.readinto(memoryview(data)))
+        if not -_sys.maxsize - 1 <= count <= _sys.maxsize:
+            raise ValueError("cannot fit 'int' into an index-sized integer")
+        if count > n:
+            raise ValueError(f'read() returned too much data: {n} bytes requested, {count} returned')
+        return bytes(data) if count == n else b''
+
+
+def _plain_buffer(file):
+    if type(file) is not _io.BytesIO:
+        return False
+    original = getattr(file, '$bufferMethods', None)
+    return (original is not None and file.readinto is original[0] and
+            file.read is original[1] and file.seek is original[2] and file.tell is original[3])
+
+
 class _Reader:
     def __init__(self, stream, allow_code, buffered):
-        self.stream = stream
+        self.seekable = buffered or _plain_buffer(stream)
+        self.stream = stream if self.seekable else _FileReader(stream)
         self.allow_code = allow_code
         self.buffered = buffered
         self.refs = []
@@ -284,9 +308,9 @@ class _Reader:
         return value
 
     def _integer_prefix(self, n, values):
-        # Only loads() owns a seekable byte buffer. Never consume an extra
-        # record from a caller's stream or trust a declared length to allocate.
-        if not self.buffered:
+        # Only look ahead in a plain in-memory buffer. Restore the cursor
+        # before returning so a following record remains available to load().
+        if not self.seekable:
             return
         while n >= 16:
             pos = self.stream.tell()

@@ -231,6 +231,24 @@ static zx_value py_type_name(zx_value value) {
   return py_is_map(value) ? zxv_string("dict") : zxv_string("object");
 }
 
+/* readinto() requires writable storage, even for a zero-length read. */
+static void py_check_readinto(zx_value dest, zx_value method, int raw) {
+  if (py_absent(dest) || !zxv_truth(zxv_get(dest, zxv_string("$buffer"))) ||
+      zxv_truth(zxv_get(dest, zxv_string("$released"))) ||
+      zxv_truth(zxv_get(dest, zxv_string("$readonly"))) ||
+      (zxv_as_number(zxv_get(dest, zxv_string("$count"))) > 1 &&
+       zxv_as_number(zxv_get(dest, zxv_string("$stride"))) != 1)) {
+    zx_value name = py_absent(dest) ? zxv_string("None") : py_type_name(dest);
+    zx_value prefix =
+        zxv_concat(method, zxv_string(raw ? "() argument 1" : "() argument"));
+    py_throw_val(
+        "TypeError",
+        zxv_concat(prefix,
+                   zxv_concat(zxv_string(" must be read-write bytes-like object, not "),
+                              name)));
+  }
+}
+
 static int py_truth(zx_value value) {
   if (py_is_real(value)) {
     return zxv_as_number(value) != 0;
