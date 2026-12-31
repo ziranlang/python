@@ -51,10 +51,14 @@ def int_to_decimal_string(n):
     # 0.30103 rounds log10(2) up. Only the most significant block can
     # contain leading zeroes, so strip those once after joining the blocks.
     width = n.bit_length() * 30103 // 100000 + 1
-    powers = compute_powers(width, 10, 256)
+    # Match the CPython leaf size, including conversions under reduced digit limits.
+    leaf = 1000
+    if width <= leaf:
+        return str(n)
+    powers = compute_powers(width, 10, leaf)
 
     def convert(value, size):
-        if size <= 256:
+        if size <= leaf:
             return str(value).zfill(size)
         half = size // 2
         upper, lower = divmod(value, powers[half])
@@ -64,16 +68,21 @@ def int_to_decimal_string(n):
 
 
 def _str_to_int_inner(s):
-    powers = compute_powers(len(s), 10, 256)
+    leaf = 2048
+    if len(s) <= leaf:
+        return int(s)
+    powers = compute_powers(len(s), 10, leaf)
 
-    def convert(start, end):
-        if end - start <= 256:
-            return int(s[start:end])
-        half = (end - start) // 2
-        split = end - half
-        return convert(start, split) * powers[half] + convert(split, end)
+    # ZX indexes strings by Unicode code point. Split each substring locally
+    # so the leaves never have to scan the entire original string.
+    def convert(part):
+        if len(part) <= leaf:
+            return int(part)
+        half = len(part) // 2
+        lower = convert(part[-half:])
+        return convert(part[:-half]) * powers[half] + lower
 
-    return convert(0, len(s))
+    return convert(s)
 
 
 def int_from_string(s):
