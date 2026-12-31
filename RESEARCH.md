@@ -804,8 +804,9 @@ use the existing C99 scheduler. No other event library or host thread is
 required. With `eager_start=True` on a running explicit loop the first task
 step runs in its own context before construction returns. Nested steps restore
 the parent task. A task that finishes in this step drops its coroutine from
-`get_coro()`. Eager execution on the implicit scheduler, public eager factory
-exports and executor threads remain unsupported.
+`get_coro()`. Eager task factories forward the requested context and name to
+the constructor. Eager execution on the implicit scheduler and executor
+threads remain unsupported.
 
 # Application-provided executors
 
@@ -815,7 +816,7 @@ exports and executor threads remain unsupported.
 follows `Lib/asyncio/base_events.py` and `Lib/asyncio/futures.py`. The C99
 asyncio Future queues callbacks on its loop, while executor futures invoke
 callbacks immediately and distinguish cancellation from acknowledgement.
-The bridge uses `call_soon_threadsafe` and the loop's own future factory
+`wrap_future` uses `call_soon_threadsafe` and the loop's own future factory
 so a submission that finishes inline still resumes its consumer on the loop.
 
 Executor subclasses provide scheduling. Futures use the existing clock and

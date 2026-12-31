@@ -247,6 +247,16 @@ class Task(Future):
                 loop._tasks.discard(self)
 
 
+def create_eager_task_factory(custom_task_constructor):
+    def factory(loop, coro, *, name=None, context=None):
+        return custom_task_constructor(coro, loop=loop, name=name,
+                                       context=context, eager_start=True)
+    return factory
+
+
+eager_task_factory = create_eager_task_factory(Task)
+
+
 class BaseEventLoop(AbstractEventLoop):
     def __init__(self):
         self._closed = False
