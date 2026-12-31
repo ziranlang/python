@@ -114,6 +114,15 @@ static const OsSignature descriptor_signatures[] = {
 };
 
 static Value os_confstr(int key) {
+  if (key == 2 || key == 3) {
+    Value result;
+    if (__c_machine(7, key, &result) < 0) {
+      return os_raise_errno(errno);
+    }
+    if (zx_length(result) == 2) {
+      return zx_get(result, 1);
+    }
+  }
   switch (key) {
   case 0:
     return zx("/bin:/usr/bin");

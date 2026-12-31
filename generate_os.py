@@ -202,7 +202,16 @@ ZX_FLAGS __LP64_OFF64_CFLAGS __LP64_OFF64_LDFLAGS
     groups = {}
     for name, key in keys.items():
         groups.setdefault(strings.get(name, ''), []).append(key)
-    lines = ['static Value os_confstr(int key) {', '  switch (key) {']
+    lines = ['static Value os_confstr(int key) {',
+             '  if (key == 2 || key == 3) {',
+             '    Value result;',
+             '    if (__c_machine(7, key, &result) < 0) {',
+             '      return os_raise_errno(errno);',
+             '    }',
+             '    if (zx_length(result) == 2) {',
+             '      return zx_get(result, 1);',
+             '    }',
+             '  }', '  switch (key) {']
     for string, group in groups.items():
         lines.extend(f'  case {key}:' for key in group)
         lines.append(f'    return zx({json.dumps(string)});')

@@ -33,8 +33,9 @@ terminal path. Scheduler priority limits come from `<sched.h>`.
 `confstr` describes the pinned x86-64 Linux build environment. Its 64 numeric
 selectors include 27 names exposed by CPython. The generator reads glibc's
 `<unistd.h>` selector groups, LP64 flags and libc version via `cc -E`. The
-GNU version fields identify the reference ABI. They do not detect the C
-library running the image. The generator does not sample `os.confstr`.
+GNU version fields query the executing glibc through `host.machine` kind 7.
+Hosts without a GNU ABI retain the image's reference version strings.
+Native query errors propagate to Python. The generator does not sample `os.confstr`.
 The test program compares all strings with Python on the reference system.
 
 The status functions decode an integer supplied by the caller. The host
