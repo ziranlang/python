@@ -18,10 +18,6 @@ def _bad(message):
     raise ValueError('bad marshal data (' + message + ')')
 
 
-def _write_int(writer, n):
-    writer.data.extend(_struct.pack('<i', n))
-
-
 def _write_float(writer, value):
     if writer.format >= 2:
         writer.data.extend(_struct.pack('<d', value))
@@ -31,31 +27,16 @@ def _write_float(writer, value):
         writer.data.extend(digits)
 
 
-def _write_long(writer, value):
+def _write_long(writer, value, flag):
     n = abs(value)
     count = (n.bit_length() + 14) // 15
-    _write_int(writer, -count if value < 0 else count)
+    writer.header('l', flag, -count if value < 0 else count)
     for i in range(0, count, 3):
         _marshal_records.write_digits(writer.data, n & 0x1fffffffffff, count - i)
         n >>= 45
 
 
 def _write(writer, obj):
-    if obj is None:
-        writer.data.append(ord('N'))
-        return
-    if obj is True:
-        writer.data.append(ord('T'))
-        return
-    if obj is False:
-        writer.data.append(ord('F'))
-        return
-    if obj is StopIteration:
-        writer.data.append(ord('S'))
-        return
-    if obj is Ellipsis:
-        writer.data.append(ord('.'))
-        return
     flag = writer.start(obj)
     if flag < 0:
         return
@@ -65,8 +46,7 @@ def _write(writer, obj):
         if -2147483648 <= obj <= 2147483647:
             writer.data.extend(_struct.pack('<Bi', ord('i') | flag, obj))
         else:
-            writer.data.append(ord('l') | flag)
-            _write_long(writer, obj)
+            _write_long(writer, obj, flag)
     elif flag or kind not in (dict, list, tuple):
         _write_payload(writer, obj, kind, flag)
     else:
@@ -101,12 +81,10 @@ def _write_payload(writer, obj, kind, flag):
     elif kind is str:
         # ASCII records were completed before dispatch.
         raw = obj.encode('utf-8', 'surrogatepass')
-        out.append(ord('u') | flag)
-        _write_int(writer, len(raw))
+        writer.header('u', flag, len(raw))
         out.extend(raw)
     elif kind is bytes:
-        out.append(ord('s') | flag)
-        _write_int(writer, len(obj))
+        writer.header('s', flag, len(obj))
         out.extend(obj)
     elif kind is dict:
         out.append(ord('{') | flag)
@@ -120,8 +98,7 @@ def _write_payload(writer, obj, kind, flag):
             out.append(len(obj))
         else:
             tag = '(' if kind is tuple else '[' if kind is list else '<' if kind is set else '>'
-            out.append(ord(tag) | flag)
-            _write_int(writer, len(obj))
+            writer.header(tag, flag, len(obj))
         if kind is set or kind is frozenset:
             # The sort key has its own isolated reference table.
             obj = sorted(obj, key=lambda item: dumps(item, writer.format))
@@ -138,14 +115,13 @@ def _write_payload(writer, obj, kind, flag):
                 raw = view.tobytes()
         except TypeError:
             raise ValueError('unmarshallable object') from None
-        out.append(ord('s') | flag)
-        _write_int(writer, len(raw))
+        writer.header('s', flag, len(raw))
         out.extend(raw)
 
 
 def dumps(value, version=version, /, *, allow_code=True):
     version = _operator.index(version)
-    writer = _marshal_records.writer(version)
+    writer = _marshal_records.writer(version, StopIteration, Ellipsis)
     _write(writer, value)
     return _marshal_records.finish(writer.data)
 

@@ -21,10 +21,36 @@ static void append_int(Value out, uint32_t bits) {
   zxv_append(out, zx((bits >> 24) & 255));
 }
 
+/* Counts and signed long digit lengths share a little-endian header. */
+static Value write_header(Value out, Value args) {
+  int tag = (int)zxv_char_code(zx_get(args, 0), 0);
+  int flag = (int)zx_number(zx_get(args, 1));
+  double n = zx_number(zx_get(args, 2));
+  if (n < -2147483648.0 || n > 2147483647.0) {
+    py_throw("ValueError", "object too large to marshal");
+  }
+  zxv_append(out, zx(tag | flag));
+  append_int(out, (uint32_t)(int32_t)n);
+  return zx_null();
+}
+
 /* Reserve a slot before descending into a container. Return -1 for a complete
  * record, otherwise the flag to combine with the recursive writer's tag. */
 static Value start_record(Value state, Value args) {
   Value refs = zx_get(state, 0), out = zx_get(state, 1), item = zx_get(args, 0);
+  /* Singleton records never participate in reference numbering. */
+  if (!zxv_is_number(item)) {
+    int tag = zxv_same(item, zx_null())          ? 'N'
+              : zxv_same(item, zx_bool(1))       ? 'T'
+              : zxv_same(item, zx_bool(0))       ? 'F'
+              : zxv_same(item, zx_get(state, 3)) ? 'S'
+              : zxv_same(item, zx_get(state, 4)) ? '.'
+                                                 : 0;
+    if (tag) {
+      zxv_append(out, zx(tag));
+      return zx(-1);
+    }
+  }
   int flag = py_absent(refs) ? 0 : 128;
   if (flag) {
     int index = remember(refs, item);
@@ -188,10 +214,10 @@ static Value writer(Value unused, Value args) {
   int tracked = zx_number(version) >= 3;
   Value refs = tracked ? zxv_new_map(zx_array()) : zx_null();
   Value active = tracked ? zx_null() : zxv_new_set(zx_array());
-  Value state = zx_list(refs, data, version);
+  Value state = zx_list(refs, data, version, zx_get(args, 1), zx_get(args, 2));
   return zx_props("format", version, "data", data, "active", active, "start",
                   zxv_bind(start_record, state), "write_items",
-                  zxv_bind(write_items, state));
+                  zxv_bind(write_items, state), "header", zxv_bind(write_header, data));
 }
 
 static Value finish(Value unused, Value args) {
