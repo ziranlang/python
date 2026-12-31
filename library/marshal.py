@@ -263,27 +263,28 @@ def _read(reader, context='object', target=None, key=None):
 
 
 def _read_payload(reader, tag, slot):
+    # Tags are single characters. Compare literal alternatives without substring searches.
     if tag == 'i':
         return _read_int(reader)
     if tag == 'I':
         return _struct.unpack('<q', _take(reader, 8))[0]
     if tag == 'l':
         return _read_long(reader)
-    if tag in 'fg':
+    if tag in ('f', 'g'):
         return _read_float(reader, tag == 'g')
-    if tag in 'xy':
+    if tag in ('x', 'y'):
         return complex(_read_float(reader, tag == 'y'), _read_float(reader, tag == 'y'))
     if tag == 's':
         return _take(reader, _size(reader, 'bytes object'))
-    if tag in 'aAzZut':
-        size = _read_byte(reader) if tag in 'zZ' else _size(reader, 'string')
+    if tag in ('a', 'A', 'z', 'Z', 'u', 't'):
+        size = _read_byte(reader) if tag in ('z', 'Z') else _size(reader, 'string')
         raw = _take(reader, size)
-        if tag in 'ut':
+        if tag in ('u', 't'):
             text = raw.decode('utf-8', 'surrogatepass')
         else:
             text = raw.decode('latin-1')
-        return _sys.intern(text) if tag in 'AZt' else text
-    if tag in '()':
+        return _sys.intern(text) if tag in ('A', 'Z', 't') else text
+    if tag in ('(', ')'):
         n = _read_byte(reader) if tag == ')' else _size(reader, 'tuple')
         values = []
         if reader.buffered:
@@ -314,7 +315,7 @@ def _read_payload(reader, tag, slot):
                 break
             mapping[key] = value
         return mapping
-    if tag in '<>':
+    if tag in ('<', '>'):
         items = set()
         for i in range(_size(reader, 'set')):
             items.add(_read(reader, 'set'))
