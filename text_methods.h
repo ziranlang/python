@@ -151,6 +151,20 @@ static zx_value strip(zx_value text, zx_value args, size_t count, zx_value kw, i
   chars = input_text(chars);
   int blanks = py_absent(chars);
   size_t first = 0, end = (size_t)zxv_length(text);
+  /* A single unit below the surrogate range can never be part of another
+   * character. This includes every possible byte in a binary strip. */
+  if (!blanks && zxv_length(chars) == 1) {
+    unsigned unit = (unsigned)zxv_char_code(chars, 0);
+    if (unit < 0xd800) {
+      while ((side & 1) && first < end && zxv_char_code(text, first) == unit) {
+        first++;
+      }
+      while ((side & 2) && end > first && zxv_char_code(text, end - 1) == unit) {
+        end--;
+      }
+      return span(text, first, end);
+    }
+  }
   while ((side & 1) && first < end) {
     size_t next = first;
     unsigned c = py_string_point(text, &next);
