@@ -338,6 +338,11 @@ static Value read_file(Value self, Value args) {
   return read_data(self, args, 0, zx_null());
 }
 
+static Value readall_file(Value self, Value args) {
+  check_arity(args, 0, 0);
+  return read_data(self, args, 0, zx_null());
+}
+
 static Value readinto_file(Value self, Value args) {
   check_arity(args, 1, 1);
   Value dest = zx_get(args, 0);
@@ -766,7 +771,7 @@ static Value open_file(Value from_os, Value args) {
   if (!wrapped && !closefd) {
     py_throw("ValueError", "Cannot use closefd=False with file name");
   }
-  if ((!wrapped && buffering != -1) ||
+  if ((!wrapped && buffering != -1 && buffering != 0) ||
       !py_absent(py_arg(args, count, 5, kw, "newline", zx_null()))) {
     py_throw("NotImplementedError", "unsupported file buffering or newline option");
   }
@@ -850,6 +855,13 @@ static Value open_file(Value from_os, Value args) {
     description->offset = ftell(file);
     __c_slots[fd].description = description;
     __c_slots[fd].flags = FD_CLOEXEC;
+    if (!buffering) {
+      /* Raw streams share the descriptor offset even after os.read/lseek. */
+      __c_stream_bind(file, fd);
+      if (op == 'a') {
+        fseek(file, 0, SEEK_END);
+      }
+    }
   }
   entry->fd = fd;
   entry->next = files;
@@ -867,6 +879,7 @@ static Value open_file(Value from_os, Value args) {
   }
   if (!buffering) {
     zx_set(self, "$raw", zx_bool(1));
+    zx_set(self, "readall", zxv_bind(readall_file, self));
     zx_set(self, "closefd", zx_bool(closefd));
   }
   zx_set(self, "fileno", zxv_bind(file_number, self));
