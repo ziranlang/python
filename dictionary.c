@@ -1,5 +1,6 @@
 #include "../records/keymap.h"
 #include "py_args.h"
+#include <string.h>
 
 static Value wrap(Value table, Value type, Value repr, Value iterate_fn,
                   Value getitem_fn);
@@ -354,11 +355,11 @@ static void merge(Value self, Value source) {
         zx_method(sequence, "push", zx_get(current, "value"));
       }
       if (!zx_equal(zx_length(sequence), 2)) {
-        py_throw_values(
-            zx("ValueError"),
-            zx_join("dictionary update sequence element #", zxv_to_string(zx((double)index)),
-                    " has length ", zxv_to_string(zx((double)zx_length(sequence))),
-                    "; 2 is required"));
+        py_throw_values(zx("ValueError"),
+                        zx_join("dictionary update sequence element #",
+                                zxv_to_string(zx((double)index)), " has length ",
+                                zxv_to_string(zx((double)zx_length(sequence))),
+                                "; 2 is required"));
       }
       key = zx_get(sequence, 0);
       value = zx_get(sequence, 1);
@@ -393,15 +394,40 @@ static Value required(Value result, Value key) {
   return zx_get(result, "value");
 }
 
-static size_t positional(Value args, Value name, size_t minimum, size_t maximum) {
+/* Refuses a wrong number of arguments. Operators that CPython calls through a wrapper
+   do not say which method it was. */
+static void refuse_count(const char *name, size_t n, size_t minimum, size_t maximum) {
+  int one = minimum == 1 && maximum == 1, wrapper = 0;
+  const char *wrappers[] = {"__setitem__", "__delitem__", "__len__",
+                            "__iter__",    "__eq__",      "__ror__"};
+  for (size_t i = 0; i < sizeof wrappers / sizeof *wrappers; i++) {
+    wrapper |= !strcmp(name, wrappers[i]);
+  }
+  if (!wrapper && (one || !maximum)) {
+    py_throw_val("TypeError", zx_join("dict.", name,
+                                      one ? "() takes exactly one argument ("
+                                          : "() takes no arguments (",
+                                      py_digits(n), " given)"));
+  }
+  size_t limit = n < minimum ? minimum : maximum;
+  py_throw_val("TypeError",
+               zx_join(wrapper ? "" : name,
+                       wrapper && maximum < 2 ? "expected " : " expected ",
+                       minimum == maximum ? ""
+                       : n < minimum      ? "at least "
+                                          : "at most ",
+                       py_digits(limit), limit == 1 ? " argument" : " arguments",
+                       ", got ", py_digits(n)));
+}
+
+static size_t positional(Value args, const char *name, size_t minimum, size_t maximum) {
   Value keywords;
   size_t n = py_split_args(args, &keywords);
   if (!py_absent(keywords) && zx_length(zxv_keys(keywords))) {
-    py_throw_values(zx("TypeError"), zx_join(name, "() takes no keyword arguments"));
+    py_throw_val("TypeError", zx_join("dict.", name, "() takes no keyword arguments"));
   }
   if (n < minimum || n > maximum) {
-    py_throw_values(zx("TypeError"),
-                    zx_join(name, "() received invalid number of arguments"));
+    refuse_count(name, n, minimum, maximum);
   }
   return n;
 }
@@ -428,7 +454,7 @@ static int map_ahead(Value self, Value key) {
 }
 
 static Value getitem(Value self, Value args) {
-  positional(args, zx("getitem"), 1, 1);
+  positional(args, "__getitem__", 1, 1);
   Value key = zx_get(args, 0);
   if (plain_map(self, key)) {
     Value native = zx_get(self, "$native");
@@ -442,7 +468,7 @@ static Value getitem(Value self, Value args) {
 }
 
 static Value setitem(Value self, Value args) {
-  positional(args, zx("setitem"), 2, 2);
+  positional(args, "__setitem__", 2, 2);
   Value key = zx_get(args, 0), value = zx_get(args, 1);
   if (map_ahead(self, key)) {
     zx_method(zx_get(self, "$native"), "set", key, value);
@@ -453,7 +479,7 @@ static Value setitem(Value self, Value args) {
 }
 
 static Value delitem(Value self, Value args) {
-  positional(args, zx("delitem"), 1, 1);
+  positional(args, "__delitem__", 1, 1);
   Value key = zx_get(args, 0);
   if (map_ahead(self, key)) {
     Value native = zx_get(self, "$native");
@@ -468,7 +494,7 @@ static Value delitem(Value self, Value args) {
 }
 
 static Value contains(Value self, Value args) {
-  positional(args, zx("contains"), 1, 1);
+  positional(args, "__contains__", 1, 1);
   Value key = zx_get(args, 0);
   if (plain_map(self, key)) {
     return zx_bool(zx_truth(zx_method(zx_get(self, "$native"), "has", key)));
@@ -477,12 +503,12 @@ static Value contains(Value self, Value args) {
 }
 
 static Value length(Value self, Value args) {
-  positional(args, zx("len"), 0, 0);
+  positional(args, "__len__", 0, 0);
   return zx_get(table_of(self), "size");
 }
 
 static Value get(Value self, Value args) {
-  positional(args, zx("get"), 1, 2);
+  positional(args, "get", 1, 2);
   Value key = zx_get(args, 0);
   if (plain_map(self, key)) {
     Value native = zx_get(self, "$native");
@@ -498,8 +524,9 @@ static Value get(Value self, Value args) {
 }
 
 static Value setdefault(Value self, Value args) {
-  positional(args, zx("setdefault"), 1, 2);
-  Value key = zx_get(args, 0), value = zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
+  positional(args, "setdefault", 1, 2);
+  Value key = zx_get(args, 0),
+        value = zx_length(args) > 1 ? zx_get(args, 1) : zx_null();
   if (plain_map(self, key)) {
     Value native = zx_get(self, "$native");
     if (zx_truth(zx_method(native, "has", key))) {
@@ -513,7 +540,7 @@ static Value setdefault(Value self, Value args) {
 }
 
 static Value pop(Value self, Value args) {
-  positional(args, zx("pop"), 1, 2);
+  positional(args, "pop", 1, 2);
   Value key = zx_get(args, 0);
   if (plain_map(self, key)) {
     Value native = zx_get(self, "$native");
@@ -538,7 +565,7 @@ static Value pop(Value self, Value args) {
 }
 
 static Value popitem(Value self, Value args) {
-  positional(args, zx("popitem"), 0, 0);
+  positional(args, "popitem", 0, 0);
   (void)args;
   Value table = table_of(self), order = zx_get(table, "order");
   size_t count = (size_t)zx_length(order);
@@ -560,7 +587,7 @@ static Value popitem(Value self, Value args) {
 }
 
 static Value clear(Value self, Value args) {
-  positional(args, zx("clear"), 0, 0);
+  positional(args, "clear", 0, 0);
   (void)args;
   km_clear(table_of(self));
   Value native = zx_get(self, "$native");
@@ -574,7 +601,7 @@ static Value clear(Value self, Value args) {
 }
 
 static Value copy(Value self, Value args) {
-  positional(args, zx("copy"), 0, 0);
+  positional(args, "copy", 0, 0);
   Value table = table_of(self), out;
   size_t used = (size_t)zx_number(zx_get(table, "size"));
   if (used && used >= (size_t)zx_length(zx_get(table, "order")) * 2 / 3) {
@@ -659,12 +686,12 @@ static Value iterator(Value owner, int kind, int reverse) {
 }
 
 static Value iterate(Value self, Value args) {
-  positional(args, zx("iter"), 0, 0);
+  positional(args, "__iter__", 0, 0);
   return iterator(self, 0, 0);
 }
 
 static Value reversed(Value self, Value args) {
-  positional(args, zx("reversed"), 0, 0);
+  positional(args, "__reversed__", 0, 0);
   return iterator(self, 0, 1);
 }
 
@@ -753,19 +780,19 @@ static Value view(Value self, int kind) {
 }
 
 static Value keys(Value self, Value args) {
-  positional(args, zx("keys"), 0, 0);
+  positional(args, "keys", 0, 0);
   (void)args;
   return view(self, 0);
 }
 
 static Value values(Value self, Value args) {
-  positional(args, zx("values"), 0, 0);
+  positional(args, "values", 0, 0);
   (void)args;
   return view(self, 1);
 }
 
 static Value items(Value self, Value args) {
-  positional(args, zx("items"), 0, 0);
+  positional(args, "items", 0, 0);
   (void)args;
   return view(self, 2);
 }
@@ -810,7 +837,7 @@ static Value empty_like(Value self) {
 }
 
 static Value fromkeys(Value self, Value args) {
-  size_t n = positional(args, zx("fromkeys"), 1, 2);
+  size_t n = positional(args, "fromkeys", 1, 2);
   Value out = empty_like(self), it = start_iteration(self, zx_get(args, 0));
   Value value = n > 1 ? zx_get(args, 1) : zx_null();
   for (;;) {
@@ -824,7 +851,7 @@ static Value fromkeys(Value self, Value args) {
 }
 
 static Value equal(Value self, Value args) {
-  positional(args, zx("equal"), 1, 1);
+  positional(args, "__eq__", 1, 1);
   Value other = zx_get(args, 0);
   if (!has_object_fields(other) || py_absent(zx_get(other, "$dictionary"))) {
     return zx_get(self, "$notimplemented");
@@ -852,7 +879,7 @@ static Value equal(Value self, Value args) {
 }
 
 static Value union_right(Value self, Value args) {
-  positional(args, zx("union_right"), 1, 1);
+  positional(args, "__ror__", 1, 1);
   Value other = zx_get(args, 0);
   if (!has_object_fields(other) || py_absent(zx_get(other, "$dictionary"))) {
     return zx_get(self, "$notimplemented");
@@ -863,7 +890,7 @@ static Value union_right(Value self, Value args) {
 }
 
 static Value union_left(Value self, Value args) {
-  positional(args, zx("union_left"), 1, 1);
+  positional(args, "union_left", 1, 1);
   Value other = zx_get(args, 0);
   if (!has_object_fields(other) || py_absent(zx_get(other, "$dictionary"))) {
     return zx_get(self, "$notimplemented");
@@ -874,7 +901,7 @@ static Value union_left(Value self, Value args) {
 }
 
 static Value union_inplace(Value self, Value args) {
-  positional(args, zx("ior"), 1, 1);
+  positional(args, "ior", 1, 1);
   merge(self, zx_get(args, 0));
   return self;
 }
