@@ -70,9 +70,12 @@ static void run_call(Value call, Value ignored) {
   zxv_call2(zx_get(call, 0), zx_get(call, 1), zx_get(call, 2));
 }
 
+static void next_turn(Value callback, Value data) {
+  zxv_awaitable_react(zxv_delay(zx(0)), callback, callback, data);
+}
+
 static void call_soon(Value call) {
-  zxv_awaitable_react(zxv_delay(zx(0)), zxv_callback(run_call), zxv_callback(run_call),
-                      call);
+  next_turn(zxv_callback(run_call), call);
 }
 
 /* Futures: the results that tasks, sleeps and gather wait for. */
@@ -670,7 +673,7 @@ static Value initialize_task(Value self, Value loop, Value coroutine, Value name
   zx_set(self, "$before", last);
   zx_set(py_absent(last) ? loop : last, "$after", self);
   zx_set(loop, "$before", self);
-  call_soon(zx_list(zxv_callback(start), self, zx_undefined()));
+  next_turn(zxv_callback(start), self);
   return self;
 }
 
@@ -813,7 +816,7 @@ static Value call_later(Value loop, Value args) {
   if (seconds > 0) {
     start_timer(self);
   } else {
-    call_soon(zx_list(zxv_callback(timer_ended), self, zx_undefined()));
+    next_turn(zxv_callback(timer_ended), self);
   }
   return self;
 }
@@ -852,20 +855,19 @@ static Value start_sleep(Value sleep, Value args) {
     return zx_undefined();
   }
   double seconds = zx_number(zx_get(sleep, "$delay"));
-  Value self = new_future(loop);
-  zx_set(self, "$result", zx_get(sleep, "$result"));
   if (seconds > 0) {
+    Value self = new_future(loop);
+    zx_set(self, "$result", zx_get(sleep, "$result"));
     zx_set(self, "$left", seconds * 1000);
     start_timer(self);
     return wait_for(self, args);
   }
-  /* The other tasks get one turn. There is nothing here that can be cancelled. */
-  zx_set(self, "$state", DONE);
-  zx_set(self, "$value", zx_get(sleep, "$result"));
-  call_soon(zx_list(zxv_callback(wake),
-                    zx_props("future", self, "task", zxv_async_get(loop), "resolve",
-                             zx_get(args, 0), "reject", zx_get(args, 1)),
-                    zx_undefined()));
+  /* A bare yield never exposes a Future. Keep the completed outcome for
+   * wake's normal cancellation check without binding the Future API. */
+  Value outcome = zx_props("$state", DONE, "$value", zx_get(sleep, "$result"));
+  next_turn(zxv_callback(wake),
+            zx_props("future", outcome, "task", zxv_async_get(loop), "resolve",
+                     zx_get(args, 0), "reject", zx_get(args, 1)));
   return zx_undefined();
 }
 

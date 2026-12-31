@@ -647,9 +647,10 @@ class BaseEventLoop(AbstractEventLoop):
         elif self._scheduled:
             timeout = max(0, self._scheduled[0][0] - self.time())
         self._process_events(self._selector.select(timeout))
-        now = self.time()
-        while self._scheduled and self._scheduled[0][0] <= now:
-            self._ready.append(heappop(self._scheduled)[2])
+        if self._scheduled:
+            now = self.time()
+            while self._scheduled and self._scheduled[0][0] <= now:
+                self._ready.append(heappop(self._scheduled)[2])
         # Freeze the batch size, leaving pending handles ahead of new work
         # if a callback interrupts the loop and the caller restarts it.
         for _ in range(len(self._ready)):
@@ -832,12 +833,22 @@ class SelectorEventLoop(BaseEventLoop):
                 self._selector.close()
                 self._selector = None
 
+    def _watch_key(self, fd):
+        # New registrations are common. Avoid constructing a KeyError for
+        # each one, retaining selector validation for other file objects.
+        selector = self._selector
+        if type(selector) is DefaultSelector and type(fd) is int and fd >= 0 and selector._mapping is not None:
+            return selector._keys.get(fd)
+        try:
+            return selector.get_key(fd)
+        except KeyError:
+            return None
+
     def _watch(self, fd, event, callback, args):
         self._check_closed()
         handle = Handle(callback, args, self)
-        try:
-            key = self._selector.get_key(fd)
-        except KeyError:
+        key = self._watch_key(fd)
+        if key is None:
             self._selector.register(fd, event, {event: handle})
         else:
             handles = key.data.copy()
@@ -983,15 +994,13 @@ class SelectorEventLoop(BaseEventLoop):
     def _remove(self, fd, event):
         if self.is_closed():
             return False
-        try:
-            key = self._selector.get_key(fd)
-        except KeyError:
+        key = self._watch_key(fd)
+        if key is None or not key.events & event:
             return False
-        if not key.events & event:
-            return False
-        handles = key.data.copy()
-        handle = handles.pop(event)
-        if handles:
+        handle = key.data[event]
+        if key.events != event:
+            handles = key.data.copy()
+            del handles[event]
             self._selector.modify(fd, key.events & ~event, handles)
         else:
             self._selector.unregister(fd)
@@ -1012,9 +1021,11 @@ class SelectorEventLoop(BaseEventLoop):
 
     def _process_events(self, events):
         for key, mask in events:
-            for event in (EVENT_READ, EVENT_WRITE):
-                if mask & event and event in key.data:
-                    self._ready.append(key.data[event])
+            handles = key.data
+            if mask & EVENT_READ and EVENT_READ in handles:
+                self._ready.append(handles[EVENT_READ])
+            if mask & EVENT_WRITE and EVENT_WRITE in handles:
+                self._ready.append(handles[EVENT_WRITE])
 
 
 EventLoop = SelectorEventLoop
@@ -1671,7 +1682,8 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
                 self.resume_reading()
 
     def write(self, data):
-        if not isinstance(data, (bytes, bytearray, memoryview)):
+        immutable = type(data) is bytes
+        if not immutable and not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError('data argument must be a bytes-like object, not ' + repr(type(data).__name__))
         if self._eof:
             raise RuntimeError('Cannot call write() after write_eof()')
@@ -1681,7 +1693,7 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
             return
         # Immutable bytes can go straight to the socket. Queue only what the
         # socket could not accept, preserving earlier writes and byte offsets.
-        view = data if type(data) is bytes else memoryview(data).cast('B')
+        view = data if immutable else memoryview(data).cast('B')
         if not self._queue:
             try:
                 sent = self._io.send(view)
