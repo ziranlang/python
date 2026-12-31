@@ -18,151 +18,150 @@ def _bad(message):
     raise ValueError('bad marshal data (' + message + ')')
 
 
-class _Writer:
-    def __init__(self, format):
-        self.format = _operator.index(format)
-        self.data = bytearray()
-        self.records = _marshal_records.writer(self.format >= 3)
-        self.active = set()
+def _write_int(writer, n):
+    writer.data.extend(_struct.pack('<i', n))
 
-    def _int(self, n):
-        self.data.extend(_struct.pack('<i', n))
 
-    def _float(self, value):
-        if self.format >= 2:
-            self.data.extend(_struct.pack('<d', value))
+def _write_float(writer, value):
+    if writer.format >= 2:
+        writer.data.extend(_struct.pack('<d', value))
+    else:
+        digits = format(value, '.17g').encode('ascii')
+        writer.data.append(len(digits))
+        writer.data.extend(digits)
+
+
+def _write_long(writer, value):
+    n = abs(value)
+    count = (n.bit_length() + 14) // 15
+    _write_int(writer, -count if value < 0 else count)
+    for i in range(count):
+        digit = n & 32767
+        writer.data.append(digit & 255)
+        writer.data.append(digit >> 8)
+        n >>= 15
+
+
+def _write(writer, obj):
+    if obj is None:
+        writer.data.append(ord('N'))
+        return
+    if obj is True:
+        writer.data.append(ord('T'))
+        return
+    if obj is False:
+        writer.data.append(ord('F'))
+        return
+    if obj is StopIteration:
+        writer.data.append(ord('S'))
+        return
+    if obj is Ellipsis:
+        writer.data.append(ord('.'))
+        return
+    if writer.format >= 3:
+        slot = writer.reference(obj)
+        if slot >= 0:
+            writer.data.append(ord('r'))
+            _write_int(writer, slot)
+            return
+        flag = 128
+    else:
+        flag = 0
+    # Integer records have no children, so older formats need no cycle guard.
+    if type(obj) is int:
+        if -2147483648 <= obj <= 2147483647:
+            writer.data.extend(_struct.pack('<Bi', ord('i') | flag, obj))
         else:
-            digits = format(value, '.17g').encode('ascii')
-            self.data.append(len(digits))
-            self.data.extend(digits)
+            writer.data.append(ord('l') | flag)
+            _write_long(writer, obj)
+    elif flag:
+        _write_payload(writer, obj, flag)
+    else:
+        key = id(obj)
+        if key in writer.active:
+            raise ValueError('object too deeply nested to marshal')
+        writer.active.add(key)
+        try:
+            _write_payload(writer, obj, 0)
+        finally:
+            writer.active.remove(key)
 
-    def _long(self, value):
-        n = abs(value)
-        count = (n.bit_length() + 14) // 15
-        self._int(-count if value < 0 else count)
-        for i in range(count):
-            digit = n & 32767
-            self.data.append(digit & 255)
-            self.data.append(digit >> 8)
-            n >>= 15
 
-    def write(self, obj):
-        if obj is None:
-            self.data.append(ord('N'))
-            return
-        if obj is True:
-            self.data.append(ord('T'))
-            return
-        if obj is False:
-            self.data.append(ord('F'))
-            return
-        if obj is StopIteration:
-            self.data.append(ord('S'))
-            return
-        if obj is Ellipsis:
-            self.data.append(ord('.'))
-            return
-        if self.format >= 3:
-            slot = self.records.reference(obj)
-            if slot >= 0:
-                self.data.append(ord('r'))
-                self._int(slot)
-                return
-            flag = 128
+def _write_sequence(writer, items):
+    index = 0
+    while index < len(items):
+        raw = writer.words(items, index)
+        if raw:
+            writer.data.extend(raw)
+            index += len(raw) // 5
         else:
-            flag = 0
-        # Integer records have no children, so older formats need no cycle guard.
-        if type(obj) is int:
-            if -2147483648 <= obj <= 2147483647:
-                self.data.extend(_struct.pack('<Bi', ord('i') | flag, obj))
-            else:
-                self.data.append(ord('l') | flag)
-                self._long(obj)
-        elif flag:
-            self._payload(obj, flag)
-        else:
-            key = id(obj)
-            if key in self.active:
-                raise ValueError('object too deeply nested to marshal')
-            self.active.add(key)
-            try:
-                self._payload(obj, 0)
-            finally:
-                self.active.remove(key)
+            _write(writer, items[index])
+            index += 1
 
-    def _sequence(self, items):
-        index = 0
-        while index < len(items):
-            raw = self.records.words(items, index)
-            if raw:
-                self.data.extend(raw)
-                index += len(raw) // 5
-            else:
-                self.write(items[index])
-                index += 1
 
-    def _payload(self, obj, flag):
-        kind = type(obj)
-        out = self.data
-        if kind is float:
-            out.append(ord('g' if self.format >= 2 else 'f') | flag)
-            self._float(obj)
-        elif kind is complex:
-            out.append(ord('y' if self.format >= 2 else 'x') | flag)
-            self._float(obj.real)
-            self._float(obj.imag)
-        elif kind is str:
-            if self.format >= 4 and obj.isascii():
-                if len(obj) < 256:
-                    out.append(ord('z') | flag)
-                    out.append(len(obj))
-                else:
-                    out.append(ord('a') | flag)
-                    self._int(len(obj))
-                out.extend(obj.encode('ascii'))
-            else:
-                raw = obj.encode('utf-8', 'surrogatepass')
-                out.append(ord('u') | flag)
-                self._int(len(raw))
-                out.extend(raw)
-        elif kind is dict:
-            out.append(ord('{') | flag)
-            for name, value in obj.items():
-                self.write(name)
-                self.write(value)
-            out.append(ord('0'))
-        elif kind in (list, tuple, set, frozenset):
-            if kind is tuple and self.format >= 4 and len(obj) < 256:
-                out.append(ord(')') | flag)
+def _write_payload(writer, obj, flag):
+    kind = type(obj)
+    out = writer.data
+    if kind is float:
+        out.append(ord('g' if writer.format >= 2 else 'f') | flag)
+        _write_float(writer, obj)
+    elif kind is complex:
+        out.append(ord('y' if writer.format >= 2 else 'x') | flag)
+        _write_float(writer, obj.real)
+        _write_float(writer, obj.imag)
+    elif kind is str:
+        if writer.format >= 4 and obj.isascii():
+            if len(obj) < 256:
+                out.append(ord('z') | flag)
                 out.append(len(obj))
             else:
-                tag = '(' if kind is tuple else '[' if kind is list else '<' if kind is set else '>'
-                out.append(ord(tag) | flag)
-                self._int(len(obj))
-            if kind is set or kind is frozenset:
-                # The sort key has its own isolated reference table.
-                obj = sorted(obj, key=lambda item: dumps(item, self.format))
-            if len(obj) >= 16:
-                self._sequence(obj)
-            else:
-                for item in obj:
-                    self.write(item)
+                out.append(ord('a') | flag)
+                _write_int(writer, len(obj))
+            out.extend(obj.encode('ascii'))
         else:
-            try:
-                with memoryview(obj) as view:
-                    if not view.c_contiguous:
-                        raise ValueError('unmarshallable object')
-                    raw = view.tobytes()
-            except TypeError:
-                raise ValueError('unmarshallable object') from None
-            out.append(ord('s') | flag)
-            self._int(len(raw))
+            raw = obj.encode('utf-8', 'surrogatepass')
+            out.append(ord('u') | flag)
+            _write_int(writer, len(raw))
             out.extend(raw)
+    elif kind is dict:
+        out.append(ord('{') | flag)
+        for name, value in obj.items():
+            _write(writer, name)
+            _write(writer, value)
+        out.append(ord('0'))
+    elif kind in (list, tuple, set, frozenset):
+        if kind is tuple and writer.format >= 4 and len(obj) < 256:
+            out.append(ord(')') | flag)
+            out.append(len(obj))
+        else:
+            tag = '(' if kind is tuple else '[' if kind is list else '<' if kind is set else '>'
+            out.append(ord(tag) | flag)
+            _write_int(writer, len(obj))
+        if kind is set or kind is frozenset:
+            # The sort key has its own isolated reference table.
+            obj = sorted(obj, key=lambda item: dumps(item, writer.format))
+        if len(obj) >= 16:
+            _write_sequence(writer, obj)
+        else:
+            for item in obj:
+                _write(writer, item)
+    else:
+        try:
+            with memoryview(obj) as view:
+                if not view.c_contiguous:
+                    raise ValueError('unmarshallable object')
+                raw = view.tobytes()
+        except TypeError:
+            raise ValueError('unmarshallable object') from None
+        out.append(ord('s') | flag)
+        _write_int(writer, len(raw))
+        out.extend(raw)
 
 
 def dumps(value, version=version, /, *, allow_code=True):
-    writer = _Writer(version)
-    writer.write(value)
+    version = _operator.index(version)
+    writer = _marshal_records.writer(version, bytearray(), set())
+    _write(writer, value)
     return bytes(writer.data)
 
 
@@ -193,189 +192,189 @@ def _plain_buffer(file):
             file.read is original[1] and file.seek is original[2] and file.tell is original[3])
 
 
-class _Reader:
-    def __init__(self, stream, allow_code, buffered):
-        self.seekable = buffered or _plain_buffer(stream)
-        self.stream = stream if self.seekable else _FileReader(stream)
-        self.allow_code = allow_code
-        self.buffered = buffered
-        self.refs = []
-        self.fixups = []
+def _take(reader, n):
+    if reader.buffered:
+        return _marshal_records.take(reader.stream, n)
+    raw = reader.stream.read(n)
+    if len(raw) != n:
+        raise EOFError('EOF read where not expected')
+    return raw
 
-    def _take(self, n):
-        if self.buffered:
-            return _marshal_records.take(self.stream, n)
-        raw = self.stream.read(n)
-        if len(raw) != n:
-            raise EOFError('EOF read where not expected')
-        return raw
 
-    def _byte(self, tag=False):
-        if self.buffered:
-            return _marshal_records.read_byte(self.stream, tag)
-        b = self.stream.read(1)
-        if not b:
-            if tag:
-                raise EOFError('EOF read where object expected')
-            raise EOFError('EOF read where not expected')
-        return b[0]
+def _read_byte(reader, tag=False):
+    if reader.buffered:
+        return _marshal_records.read_byte(reader.stream, tag)
+    b = reader.stream.read(1)
+    if not b:
+        if tag:
+            raise EOFError('EOF read where object expected')
+        raise EOFError('EOF read where not expected')
+    return b[0]
 
-    def _int(self):
-        if self.buffered:
-            return _marshal_records.read_int(self.stream)
-        return _struct.unpack('<i', self._take(4))[0]
 
-    def _size(self, what):
-        n = self._int()
-        if n < 0:
-            _bad(what + ' size out of range')
-        return n
+def _read_int(reader):
+    if reader.buffered:
+        return _marshal_records.read_int(reader.stream)
+    return _struct.unpack('<i', _take(reader, 4))[0]
 
-    def _long(self):
-        count = self._int()
-        if count == -2147483648:
-            _bad('long size out of range')
-        n = 0
-        for i in range(abs(count)):
-            pair = self._take(2)
-            if pair[1] >= 128:
-                _bad('digit out of range in long')
-            digit = pair[0] + (pair[1] << 8)
-            if digit == 0 and i == abs(count) - 1:
-                _bad('unnormalized long data')
-            n |= digit << (15 * i)
-        return -n if count < 0 else n
 
-    def _float(self, binary):
-        if binary:
-            return _struct.unpack('<d', self._take(8))[0]
-        return float(self._take(self._byte()).decode('ascii'))
+def _size(reader, what):
+    n = _read_int(reader)
+    if n < 0:
+        _bad(what + ' size out of range')
+    return n
 
-    def read(self, context='object', target=None, key=None):
-        code = self._byte(True)
-        # A fixed-width integer cannot refer back to its own slot.
-        if code & 127 == ord('i'):
-            value = self._int()
-            if code & 128:
-                self.refs.append(value)
-            return value
-        tag = chr(code & 127)
-        if tag == '0':
-            if context == 'dict':
-                return _null
-            raise TypeError('NULL object in marshal data for ' + context)
-        if tag == 'N':
-            return None
-        if tag == 'T':
-            return True
-        if tag == 'F':
-            return False
-        if tag == '.':
-            return Ellipsis
-        if tag == 'S':
-            return StopIteration
-        if tag == 'r':
-            index = self._int()
-            if index < 0 or index >= len(self.refs):
-                _bad('invalid reference')
-            if self.refs[index] is _pending:
-                # A tuple can contain a list or dict that points back to it.
-                if target is None:
-                    _bad('invalid reference')
-                self.fixups.append((target, key, index))
-            return self.refs[index]
-        slot = None
+
+def _read_long(reader):
+    count = _read_int(reader)
+    if count == -2147483648:
+        _bad('long size out of range')
+    n = 0
+    for i in range(abs(count)):
+        pair = _take(reader, 2)
+        if pair[1] >= 128:
+            _bad('digit out of range in long')
+        digit = pair[0] + (pair[1] << 8)
+        if digit == 0 and i == abs(count) - 1:
+            _bad('unnormalized long data')
+        n |= digit << (15 * i)
+    return -n if count < 0 else n
+
+
+def _read_float(reader, binary):
+    if binary:
+        return _struct.unpack('<d', _take(reader, 8))[0]
+    return float(_take(reader, _read_byte(reader)).decode('ascii'))
+
+
+def _read(reader, context='object', target=None, key=None):
+    code = _read_byte(reader, True)
+    # A fixed-width integer cannot refer back to its own slot.
+    if code & 127 == ord('i'):
+        value = _read_int(reader)
         if code & 128:
-            slot = len(self.refs)
-            self.refs.append(_pending)
-        value = self._payload(tag, slot)
+            reader.refs.append(value)
+        return value
+    tag = chr(code & 127)
+    if tag == '0':
+        if context == 'dict':
+            return _null
+        raise TypeError('NULL object in marshal data for ' + context)
+    if tag == 'N':
+        return None
+    if tag == 'T':
+        return True
+    if tag == 'F':
+        return False
+    if tag == '.':
+        return Ellipsis
+    if tag == 'S':
+        return StopIteration
+    if tag == 'r':
+        index = _read_int(reader)
+        if index < 0 or index >= len(reader.refs):
+            _bad('invalid reference')
+        if reader.refs[index] is _pending:
+            # A tuple can contain a list or dict that points back to it.
+            if target is None:
+                _bad('invalid reference')
+            reader.fixups.append((target, key, index))
+        return reader.refs[index]
+    slot = None
+    if code & 128:
+        slot = len(reader.refs)
+        reader.refs.append(_pending)
+    value = _read_payload(reader, tag, slot)
+    if slot is not None:
+        reader.refs[slot] = value
+    return value
+
+
+def _integer_prefix(reader, n, values):
+    # Only look ahead in a plain in-memory buffer. Restore the cursor
+    # before returning so a following record remains available to load().
+    if reader.buffered:
+        _marshal_records.read_words(reader.stream, values, reader.refs, n)
+        return
+    if not reader.seekable:
+        return
+    while n >= 16:
+        pos = reader.stream.tell()
+        data = reader.stream.read(5 * min(n, 256))
+        count = _marshal_records.read_words([data, 0], values, reader.refs, n)
+        if count * 5 != len(data):
+            reader.stream.seek(pos + count * 5)
+            return
+        if not count:
+            return
+        n -= count
+
+
+def _read_payload(reader, tag, slot):
+    if tag == 'I':
+        return _struct.unpack('<q', _take(reader, 8))[0]
+    if tag == 'l':
+        return _read_long(reader)
+    if tag in 'fg':
+        return _read_float(reader, tag == 'g')
+    if tag in 'xy':
+        return complex(_read_float(reader, tag == 'y'), _read_float(reader, tag == 'y'))
+    if tag == 's':
+        return _take(reader, _size(reader, 'bytes object'))
+    if tag in 'aAzZut':
+        size = _read_byte(reader) if tag in 'zZ' else _size(reader, 'string')
+        raw = _take(reader, size)
+        if tag in 'ut':
+            text = raw.decode('utf-8', 'surrogatepass')
+        else:
+            text = raw.decode('latin-1')
+        return _sys.intern(text) if tag in 'AZt' else text
+    if tag in '()':
+        n = _read_byte(reader) if tag == ')' else _size(reader, 'tuple')
+        values = []
+        _integer_prefix(reader, n, values)
+        for i in range(len(values), n):
+            values.append(_read(reader, 'tuple'))
+        return tuple(values)
+    if tag == '[':
+        values = []
         if slot is not None:
-            self.refs[slot] = value
-        return value
+            reader.refs[slot] = values
+        n = _size(reader, 'list')
+        _integer_prefix(reader, n, values)
+        for i in range(len(values), n):
+            values.append(_read(reader, 'list', values, i))
+        return values
+    if tag == '{':
+        mapping = {}
+        if slot is not None:
+            reader.refs[slot] = mapping
+        while True:
+            key = _read(reader, 'dict')
+            if key is _null:
+                break
+            value = _read(reader, 'dict', mapping, key)
+            if value is _null:
+                break
+            mapping[key] = value
+        return mapping
+    if tag in '<>':
+        items = set()
+        for i in range(_size(reader, 'set')):
+            items.add(_read(reader, 'set'))
+        return items if tag == '<' else frozenset(items)
+    if tag == 'c':
+        if not reader.allow_code:
+            raise ValueError('unmarshalling code objects is disallowed')
+        raise NotImplementedError('CPython code objects require the CPython VM')
+    _bad('unknown type code')
 
-    def _integer_prefix(self, n, values):
-        # Only look ahead in a plain in-memory buffer. Restore the cursor
-        # before returning so a following record remains available to load().
-        if self.buffered:
-            _marshal_records.read_words(self.stream, values, self.refs, n)
-            return
-        if not self.seekable:
-            return
-        while n >= 16:
-            pos = self.stream.tell()
-            data = self.stream.read(5 * min(n, 256))
-            count = _marshal_records.read_words([data, 0], values, self.refs, n)
-            if count * 5 != len(data):
-                self.stream.seek(pos + count * 5)
-                return
-            if not count:
-                return
-            n -= count
 
-    def _payload(self, tag, slot):
-        if tag == 'I':
-            return _struct.unpack('<q', self._take(8))[0]
-        if tag == 'l':
-            return self._long()
-        if tag in 'fg':
-            return self._float(tag == 'g')
-        if tag in 'xy':
-            return complex(self._float(tag == 'y'), self._float(tag == 'y'))
-        if tag == 's':
-            return self._take(self._size('bytes object'))
-        if tag in 'aAzZut':
-            size = self._byte() if tag in 'zZ' else self._size('string')
-            raw = self._take(size)
-            if tag in 'ut':
-                text = raw.decode('utf-8', 'surrogatepass')
-            else:
-                text = raw.decode('latin-1')
-            return _sys.intern(text) if tag in 'AZt' else text
-        if tag in '()':
-            n = self._byte() if tag == ')' else self._size('tuple')
-            values = []
-            self._integer_prefix(n, values)
-            for i in range(len(values), n):
-                values.append(self.read('tuple'))
-            return tuple(values)
-        if tag == '[':
-            values = []
-            if slot is not None:
-                self.refs[slot] = values
-            n = self._size('list')
-            self._integer_prefix(n, values)
-            for i in range(len(values), n):
-                values.append(self.read('list', values, i))
-            return values
-        if tag == '{':
-            mapping = {}
-            if slot is not None:
-                self.refs[slot] = mapping
-            while True:
-                key = self.read('dict')
-                if key is _null:
-                    break
-                value = self.read('dict', mapping, key)
-                if value is _null:
-                    break
-                mapping[key] = value
-            return mapping
-        if tag in '<>':
-            items = set()
-            for i in range(self._size('set')):
-                items.add(self.read('set'))
-            return items if tag == '<' else frozenset(items)
-        if tag == 'c':
-            if not self.allow_code:
-                raise ValueError('unmarshalling code objects is disallowed')
-            raise NotImplementedError('CPython code objects require the CPython VM')
-        _bad('unknown type code')
-
-    def finish(self):
-        value = self.read()
-        for target, key, index in self.fixups:
-            target[key] = self.refs[index]
-        return value
+def _finish(reader):
+    value = _read(reader)
+    for target, key, index in reader.fixups:
+        target[key] = reader.refs[index]
+    return value
 
 
 def _buffer(data):
@@ -392,11 +391,14 @@ def _buffer(data):
 
 
 def loads(bytes, /, *, allow_code=True):
-    return _Reader([_buffer(bytes), 0], allow_code, True).finish()
+    reader = _marshal_records.reader([_buffer(bytes), 0], allow_code, True, True)
+    return _finish(reader)
 
 
 def load(file, /, *, allow_code=True):
     probe = file.read(0)
     if not isinstance(probe, bytes):
         raise TypeError('file.read() returned not bytes but ' + type(probe).__name__)
-    return _Reader(file, allow_code, False).finish()
+    seekable = _plain_buffer(file)
+    stream = file if seekable else _FileReader(file)
+    return _finish(_marshal_records.reader(stream, allow_code, False, seekable))

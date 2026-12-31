@@ -51,9 +51,20 @@ static Value write_words(Value refs, Value args) {
 
 static Value writer(Value unused, Value args) {
   (void)unused;
-  Value refs = zx_truth(zx_get(args, 0)) ? zxv_new_map(zx_array()) : zx_null();
-  return zx_props("reference", zxv_bind(reference, refs), "words",
+  Value version = zx_get(args, 0);
+  Value refs = zx_number(version) >= 3 ? zxv_new_map(zx_array()) : zx_null();
+  return zx_props("format", version, "data", zx_get(args, 1), "active", zx_get(args, 2),
+                  "reference", zxv_bind(reference, refs), "words",
                   zxv_bind(write_words, refs));
+}
+
+/* Each operation owns its reference table and deferred tuple links. Keep
+ * this private state independent of user class and descriptor dispatch. */
+static Value reader(Value unused, Value args) {
+  (void)unused;
+  return zx_props("stream", zx_get(args, 0), "allow_code", zx_get(args, 1), "buffered",
+                  zx_get(args, 2), "seekable", zx_get(args, 3), "refs", zx_array(),
+                  "fixups", zx_array());
 }
 
 /* loads() owns a private [bytes, position] cursor. Unlike load(), it has no
@@ -127,6 +138,7 @@ static Value read_words(Value unused, Value args) {
 #undef WORD_AT
 
 static void zx_module_init(void) {
+  zxv_export("reader", zxv_bind(reader, zx_undefined()));
   zxv_export("writer", zxv_bind(writer, zx_undefined()));
   zxv_export("take", zxv_bind(take, zx_undefined()));
   zxv_export("read_byte", zxv_bind(read_byte, zx_undefined()));
