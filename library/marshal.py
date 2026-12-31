@@ -97,27 +97,33 @@ class _Writer:
         records = []
         refs = self.refs
         tracked = self.format >= 3
+        integer_tag = ord('i') | (128 if tracked else 0)
+        reference_tag = ord('r')
+
+        def flush():
+            self.data.extend(_struct.pack('<' + 'Bi' * (len(records) // 2), *records))
+            records.clear()
+
         for item in items:
-            integer = type(item) is int and -2147483648 <= item <= 2147483647
-            if records and (len(records) == 64 or not integer):
-                self.data.extend(_struct.pack('<' + 'Bi' * (len(records) // 2), *records))
-                records.clear()
-            if integer:
-                tag = ord('i')
+            if type(item) is int and -2147483648 <= item <= 2147483647:
+                tag = integer_tag
                 if tracked:
                     key = id(item)
                     if key in refs and refs[key][0] is item:
-                        tag = ord('r')
+                        tag = reference_tag
                         item = refs[key][1]
                     else:
                         refs[key] = (item, len(refs))
-                        tag |= 128
                 records.append(tag)
                 records.append(item)
+                if len(records) == 64:
+                    flush()
             else:
+                if records:
+                    flush()
                 self.write(item)
         if records:
-            self.data.extend(_struct.pack('<' + 'Bi' * (len(records) // 2), *records))
+            flush()
 
     def _payload(self, obj, flag):
         kind = type(obj)
