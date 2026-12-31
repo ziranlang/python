@@ -3,6 +3,7 @@
 Only use with trusted input. Code objects depend on the CPython VM and
 cannot be represented by a portable image.
 """
+import _marshal_records
 import io as _io
 import operator as _operator
 import struct as _struct
@@ -21,7 +22,7 @@ class _Writer:
     def __init__(self, format):
         self.format = _operator.index(format)
         self.data = bytearray()
-        self.refs = {}
+        self.records = _marshal_records.writer(self.format >= 3)
         self.active = set()
 
     def _int(self, n):
@@ -61,15 +62,12 @@ class _Writer:
         if obj is Ellipsis:
             self.data.append(ord('.'))
             return
-        key = id(obj)
         if self.format >= 3:
-            # Keep the original alive. In contrast to CPython, ZX has no
-            # reference count with which to omit single-owner values.
-            if key in self.refs and self.refs[key][0] is obj:
+            slot = self.records.reference(obj)
+            if slot >= 0:
                 self.data.append(ord('r'))
-                self._int(self.refs[key][1])
+                self._int(slot)
                 return
-            self.refs[key] = (obj, len(self.refs))
             flag = 128
         else:
             flag = 0
@@ -83,6 +81,7 @@ class _Writer:
         elif flag:
             self._payload(obj, flag)
         else:
+            key = id(obj)
             if key in self.active:
                 raise ValueError('object too deeply nested to marshal')
             self.active.add(key)
@@ -92,38 +91,15 @@ class _Writer:
                 self.active.remove(key)
 
     def _sequence(self, items):
-        # Integer and reference records share the same five-byte layout.
-        # Assign reference numbers in order, before traversing another child.
-        records = []
-        refs = self.refs
-        tracked = self.format >= 3
-        integer_tag = ord('i') | (128 if tracked else 0)
-        reference_tag = ord('r')
-
-        def flush():
-            self.data.extend(_struct.pack('<' + 'Bi' * (len(records) // 2), *records))
-            records.clear()
-
-        for item in items:
-            if type(item) is int and -2147483648 <= item <= 2147483647:
-                tag = integer_tag
-                if tracked:
-                    key = id(item)
-                    if key in refs and refs[key][0] is item:
-                        tag = reference_tag
-                        item = refs[key][1]
-                    else:
-                        refs[key] = (item, len(refs))
-                records.append(tag)
-                records.append(item)
-                if len(records) == 64:
-                    flush()
+        index = 0
+        while index < len(items):
+            raw = self.records.words(items, index)
+            if raw:
+                self.data.extend(raw)
+                index += len(raw) // 5
             else:
-                if records:
-                    flush()
-                self.write(item)
-        if records:
-            flush()
+                self.write(items[index])
+                index += 1
 
     def _payload(self, obj, flag):
         kind = type(obj)
@@ -321,23 +297,12 @@ class _Reader:
         while n >= 16:
             pos = self.stream.tell()
             data = self.stream.read(5 * min(n, 256))
-            # Stop before a partial record or a different reference flag.
-            # The scalar decoder handles any following tag and EOF diagnostics.
-            tags = data[:len(data) // 5 * 5:5]
-            first = tags[:1]
-            count = 0
-            if first in (b'i', b'\xe9'):
-                count = len(tags) - len(tags.lstrip(first))
-            if count < 16:
-                self.stream.seek(pos)
-                return
+            count = _marshal_records.read_words(data, values, self.refs)
             if count * 5 != len(data):
                 self.stream.seek(pos + count * 5)
-                data = data[:count * 5]
-            integers = _struct.unpack('<' + 'xi' * count, data)
-            values.extend(integers)
-            if first == b'\xe9':
-                self.refs.extend(integers)
+                return
+            if not count:
+                return
             n -= count
 
     def _payload(self, tag, slot):

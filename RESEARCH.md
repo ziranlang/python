@@ -445,6 +445,13 @@ adapter uses the C99 struct and codec modules for fixed-width numbers and
 UTF-8, including the registered `surrogatepass` callback. Pickle uses a
 different instruction format and object construction model.
 
+The private C99 helper `marshal_records.c` handles runs of signed 32-bit
+integers and assigns reference slots with the same ZX map identity used by
+Python's `id`. It consumes complete five-byte records, stopping before a
+partial record or another type so the reader can handle recursion and
+stream errors. The existing struct codec handles the remaining fixed-width
+fields. The helper uses the portable value API and has no host dependencies.
+
 Formats 0–2 use inline values. Formats 3 and 4 carry object references.
 ZX records all eligible values because it has no CPython reference counts.
 It writes ordinary strings and reads both ordinary and interned strings.

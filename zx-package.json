@@ -127,6 +127,7 @@
   "hosts": {
     "include": [
       "exception_registry.c",
+      "marshal_records.c",
       "typed_import.c",
       "edge.c",
       "printable.c",
