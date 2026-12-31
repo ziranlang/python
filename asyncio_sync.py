@@ -14,7 +14,7 @@ from _asyncio import (
     create_task,
     current_task,
     ensure_future,
-    gather,
+    gather as _gather,
     get_running_loop,
     init_future,
     iscoroutine,
@@ -1266,6 +1266,111 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
     # Other tasks can finish after wake() but before this coroutine resumes.
     done = {task for task in tasks if task.done()}
     return done, tasks - done
+
+
+class _GatheringFuture(Future):
+    def __init__(self, loop, children, count, keep):
+        super().__init__(loop=loop)
+        self._children = children
+        self._remaining = count
+        self._keep = keep
+        self._requested = False
+        # Future binds cancel on the instance. Wait for the children to stop
+        # before settling this future, even when exceptions are returned.
+        self.cancel = self._cancel_children
+
+    def _cancel_children(self, msg=None):
+        if self.done():
+            return False
+        accepted = False
+        for child in self._children:
+            if child.cancel(msg=msg):
+                accepted = True
+        if accepted:
+            self._requested = True
+        return accepted
+
+    def _finished(self, child):
+        self._remaining -= 1
+        if self.done():
+            if not child.cancelled():
+                child.exception()
+            return
+        if not self._keep:
+            try:
+                error = child.exception()
+            except CancelledError as cancelled:
+                self.set_exception(cancelled)
+                return
+            if error is not None:
+                self.set_exception(error)
+                return
+        if self._remaining:
+            return
+        results = []
+        for item in self._children:
+            try:
+                error = item.exception()
+            except CancelledError as cancelled:
+                # Tasks propagate the original cancellation when raised, but
+                # unlike plain futures they have no stored cancellation message
+                # for the fresh exception returned at each result position.
+                message = ''
+                if not isinstance(item, Future._task_type) and cancelled.args:
+                    message = cancelled.args[0]
+                results.append(CancelledError(message))
+            else:
+                results.append(item.result() if error is None else error)
+        if self._requested:
+            try:
+                child.exception()
+            except CancelledError as cancelled:
+                self.set_exception(cancelled)
+            else:
+                self.set_exception(CancelledError())
+        else:
+            self.set_result(results)
+
+
+async def _wrap_awaitable(value):
+    return await value
+
+
+def gather(*args, return_exceptions=False):
+    if Future._get_loop is None:
+        return _gather(*args, return_exceptions=return_exceptions)
+    loop = args[0].get_loop() if args and isfuture(args[0]) else Future._get_loop()
+    if not isinstance(loop, AbstractEventLoop):
+        return _gather(*args, return_exceptions=return_exceptions)
+    if not args:
+        empty = loop.create_future()
+        empty.set_result([])
+        return empty
+    # Register once per distinct input but retain every position in the result.
+    unique = {}
+    children = []
+    for arg in args:
+        if arg not in unique:
+            if isfuture(arg):
+                if arg.get_loop() is not loop:
+                    raise ValueError('The future belongs to a different loop than '
+                                     'the one specified as the loop argument')
+                child = arg
+            elif iscoroutine(arg):
+                child = loop.create_task(arg)
+            elif hasattr(arg, '__await__'):
+                child = loop.create_task(_wrap_awaitable(arg))
+            else:
+                raise TypeError('An asyncio.Future, a coroutine or an awaitable is required')
+            unique[arg] = child
+        children.append(unique[arg])
+    outer = _GatheringFuture(loop, children, len(unique), return_exceptions)
+    for child in unique.values():
+        if child.done():
+            outer._finished(child)
+        else:
+            child.add_done_callback(outer._finished)
+    return outer
 
 
 def shield(arg):

@@ -790,7 +790,12 @@ handles, coroutine send/throw driver and C99 Future storage. A task owns one
 pending wakeup or ready callback. Sleep registers its timer on the active
 loop and removes it on interruption. Blocking synchronization operations and
 queues use that loop’s future factory, as in CPython `locks.py` and `queues.py`.
-`wait` schedules both completion and timeout on the same loop. The running
+`wait` schedules both completion and timeout on the same loop. Explicit
+`gather` adapts CPython 3.13.5 `Lib/asyncio/tasks.py` to the existing Future
+adapter. Each unique input contributes one completion and each occurrence
+contributes a result. Already completed children are processed immediately.
+A cancellation request goes to unfinished children before the aggregate
+settles. Implicit tasks keep the existing C99 gather implementation. The running
 loop is cleared on every exit, including callback failures, independently of
 the policy’s default loop. Tasks created inside `asyncio.run()`
 use the existing C99 scheduler. No other event library or host thread is
