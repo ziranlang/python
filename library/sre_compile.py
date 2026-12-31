@@ -403,14 +403,26 @@ def _optimize_charset(charset, iscased=None, fixup=None, fixes=None):
     mapping = bytearray(256)
     block = 0
     data = bytearray()
-    for i in range(0, 65536, 256):
-        chunk = charmap[i: i + 256]
-        if chunk in comps:
-            mapping[i // 256] = comps[chunk]
-        else:
-            mapping[i // 256] = comps[chunk] = block
+    page = 0
+    while page < 256:
+        # Skip whole empty pages in one search. Assign the empty block at
+        # its first occurrence so the emitted block numbers stay unchanged.
+        offset = page * 256
+        next_bit = charmap.find(1, offset)
+        end = 256 if next_bit < 0 else next_bit // 256
+        if end == page:
+            end += 1
+        chunk = charmap[offset:offset + 256]
+        index = comps.get(chunk)
+        if index is None:
+            index = comps[chunk] = block
             block += 1
             data += chunk
+        if end == page + 1:
+            mapping[page] = index
+        else:
+            mapping[page:end] = bytes([index]) * (end - page)
+        page = end
     data = _mk_bitmap(data)
     data[0:0] = [block] + _bytes_to_codes(mapping)
     out.append((BIGCHARSET, data))
