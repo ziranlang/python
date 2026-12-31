@@ -193,7 +193,7 @@ static Value write_item(Value self, Value args) {
 
 static Value snapshot(Value self, Value args) {
   int n = length(self);
-  Value data = zx_get(self, "$data"), result = zxv_new_bytes(zx(n));
+  Value data = zx_get(self, "$data");
   int width = zx_truth(zx_get(self, "$view")) ? row_width(self) : 1;
   Value shape = zx_get(self, "$shape");
   int fortran = 0;
@@ -214,11 +214,16 @@ static Value snapshot(Value self, Value args) {
   }
   if (!fortran && zx_number(zx_get(self, "$stride")) == 1) {
     int start = (int)zx_number(zx_get(self, "$start"));
-    for (int i = 0; i < n; i++) {
-      zx_set(result, i, zx_get(data, start + i));
+    /* Snapshot the backing storage, never alias a writable exporter. */
+    if (!start && n == zx_length(data)) {
+      return zxv_new_bytes(data);
     }
-    return result;
+    if (zxv_is_array(data)) {
+      return zxv_new_bytes(zxv_range(data, start, n));
+    }
+    return zx_method(data, "slice", start, start + n);
   }
+  Value result = zxv_new_bytes(zx(n));
   int size = item_width(self);
   for (int i = 0; i < n; i += size) {
     int offset = i;
@@ -617,9 +622,12 @@ static Value slice(Value self, Value args) {
                    (double)range.step * zx_number(zx_get(self, "$stride")),
                    count * width, 0, layout, zx_get(self, "$codec"));
   }
-  Value out = zxv_array();
-  for (int i = 0; i < count; i++) {
-    zx_set(out, i, zx_get(zx_get(self, "$data"), (int)(range.first + i * range.step)));
+  Value data = zx_get(self, "$data");
+  Value out = range.step == 1 ? zxv_range(data, lo, count) : zxv_array();
+  if (range.step != 1) {
+    for (int i = 0; i < count; i++) {
+      zx_set(out, i, zx_get(data, (int)(range.first + i * range.step)));
+    }
   }
   Value part = wrap_array(out);
   zx_set(part, "$type", zx_get(self, "$type"));
