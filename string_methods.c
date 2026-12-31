@@ -284,6 +284,7 @@ static void zx_module_init(void) {
   zxv_export("character", zxv_bind(character, zxv_null()));
   zxv_export("ordinal", zxv_bind(ordinal, zxv_null()));
   zxv_export("characters", zxv_bind(characters, zxv_null()));
+  zxv_export("scalarAt", zxv_bind(scalar_at, zxv_null()));
   zxv_export("scalarLength", zxv_bind(scalar_length, zxv_null()));
   zxv_export("compare", zxv_bind(compare, zxv_null()));
   zxv_export("method", zxv_bind(method, zxv_null()));
