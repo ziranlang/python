@@ -4,7 +4,7 @@ Keep a batch of ready handles separate from those queued by a running callback.
 Timer deadlines are absolute monotonic times. The selector owns the wait and
 returns the registrations whose files have become readable or writable.
 """
-from asyncio import AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
+from asyncio import AbstractChildWatcher, AbstractEventLoop, AbstractEventLoopPolicy, Handle, TimerHandle
 from asyncio import Future, SendfileNotAvailableError, get_running_loop as _task_loop
 from asyncio import current_task as _current, all_tasks as _all, create_task as _create
 from asyncio import ensure_future as _ensure, iscoroutine, isfuture
@@ -968,6 +968,7 @@ class DefaultEventLoopPolicy(AbstractEventLoopPolicy):
     def __init__(self):
         self._loop = None
         self._assigned = False
+        self._watcher = None
 
     def new_event_loop(self):
         return SelectorEventLoop()
@@ -987,6 +988,23 @@ class DefaultEventLoopPolicy(AbstractEventLoopPolicy):
         if loop is not None and not isinstance(loop, AbstractEventLoop):
             raise TypeError("loop must be an instance of AbstractEventLoop or None, not '" + type(loop).__name__ + "'")
         self._loop = loop
+        if self._watcher is not None:
+            self._watcher.attach_loop(loop)
+
+    def get_child_watcher(self):
+        if self._watcher is None:
+            raise NotImplementedError('automatic child watching requires process support')
+        warnings.warn("'get_child_watcher' is deprecated as of Python 3.12 and will be "
+                      "removed in Python 3.14.", DeprecationWarning)
+        return self._watcher
+
+    def set_child_watcher(self, watcher):
+        assert watcher is None or isinstance(watcher, AbstractChildWatcher)
+        if self._watcher is not None:
+            self._watcher.close()
+        self._watcher = watcher
+        warnings.warn("'set_child_watcher' is deprecated as of Python 3.12 and will be "
+                      "removed in Python 3.14.", DeprecationWarning)
 
 
 def get_event_loop_policy():
