@@ -3,6 +3,7 @@
 Adapted from CPython 3.13's rlcompleter (see ../LICENSE-CPython.txt).
 Resolve dotted identifiers directly, without evaluating expressions.
 """
+from bisect import bisect_left
 import builtins
 import keyword
 import sys
@@ -27,6 +28,19 @@ _no_args = {
     complex: ('conjugate',),
     memoryview: ('release', 'tolist', 'toreadonly'),
 }
+
+
+def _matching_names(obj, prefix):
+    # dir() returns sorted names. Search each fresh result so mutations between
+    # completions remain visible without scanning every unrelated attribute.
+    names = dir(obj)
+    if not prefix:
+        return names
+    start = bisect_left(names, prefix)
+    end = start
+    while end < len(names) and names[end].startswith(prefix):
+        end += 1
+    return names[start:end]
 
 
 class Completer:
@@ -83,8 +97,8 @@ class Completer:
             if word.startswith(text) and word not in seen:
                 seen.add(word)
                 matches.append(self._callable_postfix(value, word))
-        for word in dir(builtins):
-            if word.startswith(text) and word not in seen:
+        for word in _matching_names(builtins, text):
+            if word not in seen:
                 matches.append(self._callable_postfix(getattr(builtins, word), word))
         return matches
 
@@ -100,7 +114,7 @@ class Completer:
                 obj = getattr(obj, part)
         except Exception:
             return []
-        words = [word for word in dir(obj) if word != '__builtins__' and word.startswith(prefix)]
+        words = [word for word in _matching_names(obj, prefix) if word != '__builtins__']
         # Show private names only when no less private alternatives match.
         if prefix == '' or prefix == '_':
             if not prefix:
