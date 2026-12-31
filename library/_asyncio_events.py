@@ -523,6 +523,10 @@ class BaseEventLoop(AbstractEventLoop):
         future = ensure_future(future, loop=self)
 
         def stop_on_completion(done):
+            # The task already interrupted run_forever. Its queued completion
+            # must not stop the next invocation of the loop.
+            if not done.cancelled() and isinstance(done.exception(), (KeyboardInterrupt, SystemExit)):
+                return
             self.stop()
 
         # Even a completed Future schedules its callback for the next batch.
