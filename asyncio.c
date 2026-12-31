@@ -100,6 +100,7 @@ static void finish(Value self, int state, Value value) {
     Value trace = py_absent(coro) ? zx_null() : zx_get(coro, "$trace");
     if (!py_absent(trace)) {
       zx_set(value, "__traceback__", trace);
+      zx_set(self, "$savedTrace", trace);
       zx_set(coro, "$trace", zx_null());
     }
   }
@@ -171,12 +172,34 @@ static void report_failed(Value loop) {
   }
 }
 
+/* A failed result transfers its original traceback to the first caller.
+ * Later calls raise the same exception again from a fresh call site. */
+static Value outcome_value(Value self, int state) {
+  Value value = zx_get(self, "$value");
+  if (state != FAILED) {
+    return value;
+  }
+  Value trace = zx_get(self, "$savedTrace");
+  if (!zx_equal(trace, zx_undefined())) {
+    Value raised = zx_get(value, "$raised");
+    if (py_absent(raised)) {
+      raised = zx_object();
+      zx_set(value, "$raised", raised);
+    }
+    zx_set(raised, "calls", zx_array());
+    zx_set(raised, "prior", trace);
+    zx_set(value, "__traceback__", trace);
+    zx_set(self, "$savedTrace", zx_null());
+  }
+  return value;
+}
+
 /* Continues the task that waited for a future, unless it was cancelled. */
 static void wake(Value wait, Value ignored) {
   (void)ignored;
   Value future = zx_get(wait, "future"), task = zx_get(wait, "task");
-  Value value = zx_get(future, "$value");
   int state = state_of(future);
+  Value value = outcome_value(future, state);
   mark_retrieved(future);
   if (!py_absent(task)) {
     zx_set(task, "$waiter", zx_null());
@@ -198,7 +221,7 @@ static Value wait_for(Value self, Value args) {
   int state = state_of(self);
   if (state != PENDING) {
     mark_retrieved(self);
-    zxv_call1(state == DONE ? resolve : reject, zx_get(self, "$value"));
+    zxv_call1(state == DONE ? resolve : reject, outcome_value(self, state));
     return zx_undefined();
   }
   Value task = zxv_async_get(zx_get(self, "$loop"));
@@ -244,7 +267,7 @@ static Value result(Value self, Value args) {
   }
   mark_retrieved(self);
   if (state != DONE) {
-    zxv_throw(zx_get(self, "$value"));
+    zxv_throw(outcome_value(self, state));
   }
   return zx_get(self, "$value");
 }
