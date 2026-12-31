@@ -980,6 +980,52 @@ class SelectorEventLoop(BaseEventLoop):
 EventLoop = SelectorEventLoop
 
 
+class PidfdChildWatcher(AbstractChildWatcher):
+    """Each child belongs to the running loop that registered its descriptor."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, exc_traceback):
+        pass
+
+    def is_active(self):
+        return True
+
+    def attach_loop(self, loop):
+        pass
+
+    def close(self):
+        pass
+
+    def remove_child_handler(self, pid):
+        # The pidfd watcher keeps registrations until the child exits.
+        return True
+
+    def add_child_handler(self, pid, callback, *args):
+        loop = get_running_loop()
+        fd = os.pidfd_open(pid)
+        try:
+            loop.add_reader(fd, self._exited, loop, fd, pid, callback, args)
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def _exited(self, loop, fd, pid, callback, args):
+        try:
+            loop.remove_reader(fd)
+            try:
+                _, status = os.waitpid(pid, 0)
+            except ChildProcessError:
+                # A different waiter consumed the status before this callback.
+                code = 255
+            else:
+                code = os.waitstatus_to_exitcode(status)
+        finally:
+            os.close(fd)
+        callback(pid, code, *args)
+
+
 class DefaultEventLoopPolicy(AbstractEventLoopPolicy):
     def __init__(self):
         self._loop = None
@@ -1009,7 +1055,7 @@ class DefaultEventLoopPolicy(AbstractEventLoopPolicy):
 
     def get_child_watcher(self):
         if self._watcher is None:
-            raise NotImplementedError('automatic child watching requires process support')
+            self._watcher = PidfdChildWatcher()
         warnings.warn("'get_child_watcher' is deprecated as of Python 3.12 and will be "
                       "removed in Python 3.14.", DeprecationWarning)
         return self._watcher
@@ -1021,6 +1067,14 @@ class DefaultEventLoopPolicy(AbstractEventLoopPolicy):
         self._watcher = watcher
         warnings.warn("'set_child_watcher' is deprecated as of Python 3.12 and will be "
                       "removed in Python 3.14.", DeprecationWarning)
+
+
+def get_child_watcher():
+    return get_event_loop_policy().get_child_watcher()
+
+
+def set_child_watcher(watcher):
+    return get_event_loop_policy().set_child_watcher(watcher)
 
 
 def get_event_loop_policy():
