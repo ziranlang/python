@@ -10,10 +10,13 @@ static zx_value write_error(zx_value text) {
 }
 
 static zx_value write_output(zx_value text) {
-  char *bytes = py_cstr(text, NULL);
-  fputs(bytes, stdout);
-  fflush(stdout);
+  size_t length;
+  char *bytes = py_cstr(text, &length);
+  size_t written = fwrite(bytes, 1, length, stdout);
   free(bytes);
+  if (written != length || fflush(stdout) == EOF) {
+    py_throw("OSError", "error writing stdout");
+  }
   return zxv_null();
 }
 
