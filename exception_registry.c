@@ -545,7 +545,15 @@ static Value setup_exception(Value types, Value args) {
   return zx_null();
 }
 
-static void define_exception(Value types, Value name, Value base, Value setup) {
+/* Importing io needs just OSError and ValueError. Resolve each class and
+ * its ancestors on demand, retaining a single identity for later lookups. */
+static Value resolve_exception(Value entry, Value args) {
+  (void)args;
+  if (zx_length(entry) == 5) {
+    return zx_get(entry, 4);
+  }
+  Value types = zx_get(entry, 0), name = zx_get(entry, 1);
+  Value base = zx_get(entry, 2), setup = zx_get(entry, 3);
   Value type;
   if (zx_equal(name, "BaseExceptionGroup")) {
     type = zxv_bind(construct_group, types);
@@ -559,8 +567,6 @@ static void define_exception(Value types, Value name, Value base, Value setup) {
   zx_set(type, "$setup", setup);
   Value parent = zx_truth(base) ? zx_get(types, base) : zx_null();
   zx_set(type, "__base__", parent);
-  /* This private table is emitted in dependency order: a named base is
-   * already defined, and only BaseException has no base. */
   if (zx_truth(base)) {
     Value bases = zx_list(parent);
     if (zx_equal(name, "ExceptionGroup")) {
@@ -568,7 +574,15 @@ static void define_exception(Value types, Value name, Value base, Value setup) {
     }
     zx_set(type, "__bases__", py_tuple_from_array(bases));
   }
-  zx_set(types, name, type);
+  zxv_append(entry, type);
+  return type;
+}
+
+static void define_exception(Value types, Value name, Value base, Value setup) {
+  Value entry = zx_list(types, name, base, setup);
+  zxv_define_property(
+      types, name,
+      zx_props("get", zxv_bind(resolve_exception, entry), "enumerable", zx_bool(1)));
 }
 
 /* Follow class identities, including secondary bases. A shared ancestor in a
