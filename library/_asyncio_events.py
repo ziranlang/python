@@ -221,7 +221,7 @@ class Task(Future):
                 waiting = self._coro.throw(error)
         except StopIteration as stop:
             if self._cancel_error is None:
-                self._resolve(stop.value)
+                self._resolve(stop.value if stop.args else None)
             else:
                 self._cancel(*self._cancel_error.args)
         except CancelledError as cancelled:
@@ -295,8 +295,24 @@ class BaseEventLoop(AbstractEventLoop):
     def _forget_asyncgen(self, generator):
         self._asyncgens.discard(generator)
 
-    shutdown_asyncgens = AbstractEventLoop._close_generators
-    shutdown_default_executor = AbstractEventLoop._close_executor
+    async def shutdown_asyncgens(self):
+        self._asyncgens_shutdown_called = True
+        if not self._asyncgens:
+            return None
+        closing = list(self._asyncgens)
+        self._asyncgens.clear()
+        results = await gather(*[gen.aclose() for gen in closing], return_exceptions=True)
+        for result, gen in zip(results, closing):
+            if isinstance(result, Exception):
+                self.call_exception_handler({
+                    'message': f'an error occurred during closing of asynchronous generator {gen!r}',
+                    'exception': result, 'asyncgen': gen})
+        return None
+
+    async def shutdown_default_executor(self, timeout=None):
+        # Only application-owned executors can be submitted to this loop.
+        self._executor_shutdown_called = True
+        return None
 
     def run_in_executor(self, executor, func, *args):
         self._check_closed()
