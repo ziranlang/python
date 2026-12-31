@@ -111,22 +111,24 @@ static zx_value locate(zx_value text, zx_value args, size_t count, zx_value kw,
   long long first = 0, end = (long long)zxv_length(text);
   int inside = 1;
   if (!py_absent(start) || !py_absent(stop)) {
-    long long length = (long long)point_count(text);
+    /* Binary text has one unit per byte, including bytes above 127. */
+    long long length = binary ? end : (long long)point_count(text);
     long long from = py_absent(start) ? 0 : py_slice_integer(start);
     long long to = py_absent(stop) ? length : py_slice_integer(stop);
     size_t low = (size_t)zx_range_bound(length, from, 0);
     size_t high = (size_t)zx_range_bound(length, to, 0);
     inside = from <= length && low <= high;
     if (inside) {
-      first = (long long)unit_offset(text, low);
-      end = (long long)unit_offset(text, high);
+      first = binary ? (long long)low : (long long)unit_offset(text, low);
+      end = binary ? (long long)high : (long long)unit_offset(text, high);
     }
   }
   if (what == COUNT) {
     double total = 0;
     if (inside && !zxv_length(part)) {
-      total = (double)(points_before(text, (size_t)end) -
-                       points_before(text, (size_t)first) + 1);
+      total = binary ? (double)(end - first + 1)
+                     : (double)(points_before(text, (size_t)end) -
+                                points_before(text, (size_t)first) + 1);
     } else if (inside) {
       long long width = (long long)zxv_length(part);
       for (long long at = first; (at = seek(text, part, at, end, 0)) >= 0;
@@ -144,7 +146,7 @@ static zx_value locate(zx_value text, zx_value args, size_t count, zx_value kw,
     }
     return zxv_number(-1);
   }
-  return zxv_number((double)points_before(text, (size_t)at));
+  return zxv_number(binary ? (double)at : (double)points_before(text, (size_t)at));
 }
 
 static int blank(unsigned c, int binary) {

@@ -786,9 +786,13 @@ static Value make_array(Value unused, Value args) {
     }
     data = py_to_array(zxv_new_bytes(zx(n)));
   } else {
-    data = zx_truth(zx_get(object, "$buffer"))
-               ? py_to_array(snapshot(object, zx_array()))
-               : py_to_array(object);
+    if (zx_truth(zx_get(object, "$buffer"))) {
+      object = snapshot(object, zx_array());
+    }
+    data = py_to_array(object);
+    if (py_is_bytes(object)) {
+      return wrap_array(data);
+    }
     for (int i = 0; i < zx_length(data); i++) {
       checked_byte(zx_get(data, i));
     }
