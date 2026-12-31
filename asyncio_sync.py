@@ -64,6 +64,27 @@ class Future:
         return self.result()
 
 
+def _active_task():
+    loop = Future._running_loop
+    if loop is not None:
+        return loop._current
+    return current_task()
+
+
+def _spawn(coro, *, name=None, context=None):
+    loop = Future._running_loop
+    if loop is not None:
+        return loop.create_task(coro, name=name, context=context)
+    return create_task(coro, name=name, context=context)
+
+
+def _ensure_task(awaitable):
+    loop = Future._running_loop
+    if loop is not None and iscoroutine(awaitable):
+        return loop.create_task(awaitable)
+    return ensure_future(awaitable)
+
+
 def _new_waiter():
     loop = Future._running_loop
     if loop is not None:
@@ -1088,7 +1109,7 @@ class StreamReaderProtocol(Protocol):
             writer = StreamWriter(transport, self, self._reader, self._loop)
             result = self._client_connected_cb(self._reader, writer)
             if result is not None and iscoroutine(result):
-                self._task = create_task(result)
+                self._task = _spawn(result)
                 self._task.add_done_callback(self._client_done)
 
     def _client_done(self, task):
@@ -1248,7 +1269,7 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
 
 
 def shield(arg):
-    inner = ensure_future(arg)
+    inner = _ensure_task(arg)
     if inner.done():
         return inner
     outer = Future()
@@ -1275,7 +1296,7 @@ def shield(arg):
 
 class _Completions:
     def __init__(self, tasks, timeout):
-        self._remaining = {ensure_future(task) for task in set(tasks)}
+        self._remaining = {_ensure_task(task) for task in set(tasks)}
         self._count = len(self._remaining)
         self._queue = Queue()
         self._timer = None
@@ -1491,7 +1512,7 @@ class Timeout:
     async def __aenter__(self):
         if self._state != "created":
             raise RuntimeError("Timeout has already been entered")
-        task = current_task()
+        task = _active_task()
         if task is None:
             raise RuntimeError("Timeout should be used inside a task")
         self._state = "active"
@@ -1521,7 +1542,9 @@ def timeout_at(when):
 
 
 def timeout(delay):
-    loop = get_running_loop()
+    loop = Future._running_loop
+    if loop is None:
+        loop = get_running_loop()
     return Timeout(None if delay is None else loop.time() + delay)
 
 
@@ -1530,7 +1553,7 @@ async def wait_for(fut, timeout):
         async with Timeout(None if timeout is None else monotonic() + timeout):
             return await cancellable(fut)
     if not hasattr(fut, "add_done_callback"):
-        fut = create_task(fut)
+        fut = _spawn(fut)
     if not fut.done():
         ended = _new_waiter()
         fut.add_done_callback(lambda _: ended.done() or ended.set_result(None))
@@ -1571,7 +1594,7 @@ class TaskGroup:
     async def __aenter__(self):
         if self._entered:
             raise RuntimeError(f"TaskGroup {self!r} has already been entered")
-        self._parent = current_task()
+        self._parent = _active_task()
         if self._parent is None:
             raise RuntimeError(f"TaskGroup {self!r} cannot determine the parent task")
         self._entered = True
@@ -1584,7 +1607,7 @@ class TaskGroup:
             raise RuntimeError(f"TaskGroup {self!r} is finished")
         if self._aborting:
             raise RuntimeError(f"TaskGroup {self!r} is shutting down")
-        task = create_task(coro, name=name, context=context)
+        task = _spawn(coro, name=name, context=context)
         self._tasks.append(task)
         task.add_done_callback(self._task_done)
         return task
