@@ -91,6 +91,34 @@ class _Writer:
             finally:
                 self.active.remove(key)
 
+    def _sequence(self, items):
+        # Integer and reference records share the same five-byte layout.
+        # Assign reference numbers in order, before traversing another child.
+        records = []
+        refs = self.refs
+        tracked = self.format >= 3
+        for item in items:
+            integer = type(item) is int and -2147483648 <= item <= 2147483647
+            if records and (len(records) == 64 or not integer):
+                self.data.extend(_struct.pack('<' + 'Bi' * (len(records) // 2), *records))
+                records.clear()
+            if integer:
+                tag = ord('i')
+                if tracked:
+                    key = id(item)
+                    if key in refs and refs[key][0] is item:
+                        tag = ord('r')
+                        item = refs[key][1]
+                    else:
+                        refs[key] = (item, len(refs))
+                        tag |= 128
+                records.append(tag)
+                records.append(item)
+            else:
+                self.write(item)
+        if records:
+            self.data.extend(_struct.pack('<' + 'Bi' * (len(records) // 2), *records))
+
     def _payload(self, obj, flag):
         kind = type(obj)
         out = self.data
@@ -132,8 +160,11 @@ class _Writer:
             if kind is set or kind is frozenset:
                 # The sort key has its own isolated reference table.
                 obj = sorted(obj, key=lambda item: dumps(item, self.format))
-            for item in obj:
-                self.write(item)
+            if len(obj) >= 16:
+                self._sequence(obj)
+            else:
+                for item in obj:
+                    self.write(item)
         else:
             try:
                 with memoryview(obj) as view:
