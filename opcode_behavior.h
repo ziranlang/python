@@ -29,7 +29,8 @@ static long long opcode_signed32(long long value) {
   return value;
 }
 
-/* 126 selects an operand formula, 127 marks invalid or specialized. */
+enum { OPCODE_FORMULA = 126, OPCODE_UNAVAILABLE = 127 };
+
 static const signed char opcode_effects[] = {
     0,   1,   1,   127, -2,  -1,  0,   0,   -1,  -2,  -2,  -1,  -1,  -1,  0,   -1,  0,
     0,   1,   0,   1,   0,   -1,  1,   1,   1,   0,   1,   1,   1,   0,   -1,  -1,  1,
@@ -48,11 +49,7 @@ static const signed char opcode_effects[] = {
     -1,  -1,  0,   0,   126, 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   127,
 };
 
-static long long real_effect(int opcode, long long oparg) {
-  int effect = opcode_effects[opcode];
-  if (effect != 126) {
-    return effect == 127 ? OPCODE_INVALID : effect;
-  }
+static long long operand_effect(int opcode, long long oparg) {
   long long popped, pushed;
   switch (opcode) {
   case 46:
@@ -148,11 +145,7 @@ static long long real_effect(int opcode, long long oparg) {
   return popped < 0 || pushed < 0 ? OPCODE_INVALID : pushed - popped;
 }
 
-static long long stack_effect(int opcode, long long oparg, int jump) {
-  if (0 <= opcode && opcode <= 254) {
-    return real_effect(opcode, oparg);
-  }
-
+static long long pseudo_effect(int opcode, int jump) {
   // Pseudo ops
   switch (opcode) {
   case 263:

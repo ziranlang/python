@@ -8,7 +8,7 @@
 
 /* Clinic's opcode is a C int; oparg is a C long narrowed to int afterward.
  * Keep wide inputs out of an unchecked floating-to-integer conversion. */
-static int convert_integer(Value value, Value operand_limits) {
+static int convert_integer(Value value, Value operand_limits, int need_value) {
   if (!zxv_is_number(value)) {
     Value kind = zxv_typeof(value);
     if (!zx_equal(kind, "boolean") && !zx_equal(kind, "bigint")) {
@@ -33,6 +33,9 @@ static int convert_integer(Value value, Value operand_limits) {
                                   : zx_call(zxv_builtin(114), 2147483648.0);
       if (zxv_integer_less(value, lower) || !zxv_integer_less(value, upper)) {
         py_throw("OverflowError", "Python int too large to convert to C integer");
+      }
+      if (!need_value) {
+        return 0;
       }
       if (long_argument) {
         value = zxv_integer_remainder(value, zx_get(operand_limits, 2));
@@ -60,12 +63,12 @@ static int convert_integer(Value value, Value operand_limits) {
   if (number < -0x1p63 || number >= 0x1p63) {
     py_throw("OverflowError", "Python int too large to convert to C long");
   }
-  return (int)opcode_signed32((long long)number);
+  return need_value ? (int)opcode_signed32((long long)number) : 0;
 }
 
 /* Keep common integers in the callback. Validate before casting, including
  * negative zero, which represents a float in the Python value model. */
-#define READ_INTEGER(out, input, limits)                                               \
+#define READ_INTEGER(out, input, limits, need_value)                                   \
   do {                                                                                 \
     Value raw = (input);                                                               \
     if (zxv_is_number(raw)) {                                                          \
@@ -76,7 +79,7 @@ static int convert_integer(Value value, Value operand_limits) {
         break;                                                                         \
       }                                                                                \
     }                                                                                  \
-    (out) = convert_integer(raw, limits);                                              \
+    (out) = convert_integer(raw, limits, need_value);                                  \
   } while (0)
 
 static Value classify(Value mask, Value args) {
@@ -92,7 +95,7 @@ static Value classify(Value mask, Value args) {
     value = py_require_arg(args, n, 0, kw, "opcode");
   }
   int op;
-  READ_INTEGER(op, value, zx_null());
+  READ_INTEGER(op, value, zx_null(), 1);
   unsigned flags = op >= 0 && op < 268 ? opcode_flags[op] : 0;
   return zx_bool((flags & 128) && (flags & (unsigned)zx_number(mask)));
 }
@@ -123,19 +126,29 @@ static Value effect(Value operand_limits, Value args) {
     py_throw("TypeError", "stack_effect expected one or two positional arguments");
   }
   int op, operand = 0;
-  READ_INTEGER(op, zx_get(args, 0), zx_null());
+  READ_INTEGER(op, zx_get(args, 0), zx_null(), 1);
+  /* Constant effects still require index conversion and C long range checks.
+   * Only operand formulas need the narrowed low word. */
+  int real = op >= 0 && op < (int)(sizeof opcode_effects / sizeof *opcode_effects);
+  int entry = real ? opcode_effects[op] : OPCODE_UNAVAILABLE;
   Value arg = n > 1 ? zx_get(args, 1) : zx_null();
   if (!py_absent(arg)) {
-    READ_INTEGER(operand, arg, operand_limits);
+    READ_INTEGER(operand, arg, operand_limits, entry == OPCODE_FORMULA);
   }
   int branch = -1;
-  if (!py_absent(jump)) {
-    if (!zx_equal(zxv_typeof(jump), "boolean")) {
-      py_throw("ValueError", "stack_effect: jump must be False, True or None");
-    }
-    branch = zx_truth(jump);
+  if (zx_equal(jump, zx_bool(1))) {
+    branch = 1;
+  } else if (zx_equal(jump, zx_bool(0))) {
+    branch = 0;
+  } else if (!py_absent(jump)) {
+    py_throw("ValueError", "stack_effect: jump must be False, True or None");
   }
-  long long result = stack_effect(op, operand, branch);
+  if (entry < OPCODE_FORMULA) {
+    return zx((double)entry);
+  }
+  long long result = entry == OPCODE_FORMULA ? operand_effect(op, operand)
+                     : real                  ? OPCODE_INVALID
+                                             : pseudo_effect(op, branch);
   if (result == OPCODE_INVALID) {
     py_throw("ValueError", "invalid opcode or oparg");
   }

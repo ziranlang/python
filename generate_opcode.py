@@ -41,13 +41,11 @@ def real_effects(meta, ids, specialized):
         else:
             table[op] = 126
             groups.setdefault(pair, []).append(op)
-    lines = ['/* 126 selects an operand formula, 127 marks invalid or specialized. */',
+    lines = ['enum { OPCODE_FORMULA = 126, OPCODE_UNAVAILABLE = 127 };',
              'static const signed char opcode_effects[] = {']
     for i in range(0, len(table), 14):
         lines.append('    ' + ', '.join(map(str, table[i:i + 14])) + ',')
-    lines.extend(['};', '', 'static long long real_effect(int opcode, long long oparg) {',
-                  '  int effect = opcode_effects[opcode];', '  if (effect != 126) {',
-                  '    return effect == 127 ? OPCODE_INVALID : effect;', '  }',
+    lines.extend(['};', '', 'static long long operand_effect(int opcode, long long oparg) {',
                   '  long long popped, pushed;', '  switch (opcode) {'])
     for (pop, push), ops in groups.items():
         lines.extend(f'  case {op}:' for op in ops)
@@ -88,14 +86,11 @@ def generate(directory):
     deopt = re.search(r'const uint8_t _PyOpcode_Deopt\[256\] = \{(.*?)\n};', meta, re.S)[1]
     specialized = [int(ids[a]) for a, b in re.findall(r'\[(\w+)\] = (\w+)', deopt) if a != b]
     effect = re.search(r'stack_effect\(int opcode, int oparg, int jump\).*?\n}', sources['compile.c'], re.S)[0]
-    effect = effect.replace('int oparg', 'long long oparg').replace('MAX_REAL_OPCODE', '254')
-    # Retain the pinned pseudo-op branch logic verbatim.
-    effect = effect[:effect.index('{') + 1] + """
-  if (0 <= opcode && opcode <= 254) {
-    return real_effect(opcode, oparg);
-  }
-
-  """ + effect[effect.index('// Pseudo ops'):]
+    # Pseudo instructions depend on the jump branch alone in this release.
+    pseudo = effect[effect.index('// Pseudo ops'):]
+    if re.search(r'\boparg\b', pseudo):
+        raise ValueError('Unexpected operand-dependent pseudo instruction')
+    effect = 'pseudo_effect(int opcode, int jump) {\n  ' + pseudo
     effect = effect.replace('PY_INVALID_STACK_EFFECT', 'OPCODE_INVALID')
     lines.append('static long long opcode_signed32(long long value) { value %= 4294967296LL; if (value > 2147483647LL) { value -= 4294967296LL; } if (value < -2147483648LL) { value += 4294967296LL; } return value; }')
     lines.append(real_effects(meta, ids, specialized))
