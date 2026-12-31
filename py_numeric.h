@@ -4,11 +4,15 @@
 #include "py_values.h"
 #include <math.h>
 
+/* Use on a local double after checking the ZX value kind. Integer-valued
+ * Python floats are boxed, except negative zero, which retains its sign. */
+#define PY_NUMBER_IS_FLOAT(n)                                                          \
+  (!isfinite(n) || floor(n) != (n) || ((n) == 0 && signbit(n)))
+
 static int py_is_float(zx_value value) {
   if (zxv_is_number(value)) {
     double number = zxv_as_number(value);
-    return !isfinite(number) || floor(number) != number ||
-           (number == 0 && signbit(number));
+    return PY_NUMBER_IS_FLOAT(number);
   }
   if (!zxv_equal(zxv_typeof(value), zxv_string("object")) ||
       zxv_equal(value, zxv_null())) {

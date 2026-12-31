@@ -34,11 +34,14 @@ static Value start_record(Value state, Value args) {
       return zx(-1);
     }
   }
-  if (zxv_is_number(item) && !py_is_float(item) && zx_number(item) >= -2147483648.0 &&
-      zx_number(item) <= 2147483647.0) {
-    zxv_append(out, zx('i' | flag));
-    append_int(out, (uint32_t)(int32_t)zx_number(item));
-    return zx(-1);
+  if (zxv_is_number(item)) {
+    double n = zxv_as_number(item);
+    if (n >= -2147483648.0 && n <= 2147483647.0 && !PY_NUMBER_IS_FLOAT(n)) {
+      zxv_append(out, zx('i' | flag));
+      append_int(out, (uint32_t)(int32_t)n);
+      return zx(-1);
+    }
+    return zx(flag);
   }
   if (zxv_is_string(item)) {
     double length = zx_length(item);
@@ -84,12 +87,12 @@ static Value write_items(Value state, Value args) {
       pos++;
       continue;
     }
-    if (py_is_float(item) || zx_number(item) < -2147483648.0 ||
-        zx_number(item) > 2147483647.0) {
+    double n = zxv_as_number(item);
+    if (n < -2147483648.0 || n > 2147483647.0 || PY_NUMBER_IS_FLOAT(n)) {
       break;
     }
     int index = tracked ? remember(refs, item) : -1;
-    uint32_t bits = index >= 0 ? (uint32_t)index : (uint32_t)(int32_t)zx_number(item);
+    uint32_t bits = index >= 0 ? (uint32_t)index : (uint32_t)(int32_t)n;
     zxv_append(out, zx(index >= 0 ? 'r' : tracked ? ('i' | 128) : 'i'));
     zxv_append(out, zx(bits & 255));
     zxv_append(out, zx((bits >> 8) & 255));
