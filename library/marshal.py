@@ -238,29 +238,23 @@ def _read_float(reader, binary):
 
 
 def _read(reader, context='object', target=None, key=None):
-    code = _read_byte(reader, True)
-    # A fixed-width integer cannot refer back to its own slot.
-    if code & 127 == ord('i'):
-        value = _read_int(reader)
-        if code & 128:
-            reader.refs.append(value)
+    if reader.buffered:
+        value = _marshal_records.next_record(reader, _pending)
+    else:
+        value = _marshal_records.next_record(reader, _pending, _read_byte(reader, True))
+    if value is not _pending:
         return value
-    tag = chr(code & 127)
-    if tag == '0':
-        if context == 'dict':
-            return _null
-        raise TypeError('NULL object in marshal data for ' + context)
-    if tag == 'N':
-        return None
-    if tag == 'T':
-        return True
-    if tag == 'F':
-        return False
-    if tag == '.':
-        return Ellipsis
-    if tag == 'S':
-        return StopIteration
-    if tag == 'r':
+    # Snapshot before reading children, which reuse the same header fields.
+    tag, slot = reader.tag, reader.slot
+    if tag in ('0', '.', 'S', 'r'):
+        if tag == '0':
+            if context == 'dict':
+                return _null
+            raise TypeError('NULL object in marshal data for ' + context)
+        if tag == '.':
+            return Ellipsis
+        if tag == 'S':
+            return StopIteration
         index = _read_int(reader)
         if index < 0 or index >= len(reader.refs):
             _bad('invalid reference')
@@ -270,10 +264,6 @@ def _read(reader, context='object', target=None, key=None):
                 _bad('invalid reference')
             reader.fixups.append((target, key, index))
         return reader.refs[index]
-    slot = None
-    if code & 128:
-        slot = len(reader.refs)
-        reader.refs.append(_pending)
     value = _read_payload(reader, tag, slot)
     if slot is not None:
         reader.refs[slot] = value
@@ -301,6 +291,8 @@ def _integer_prefix(reader, n, values):
 
 
 def _read_payload(reader, tag, slot):
+    if tag == 'i':
+        return _read_int(reader)
     if tag == 'I':
         return _struct.unpack('<q', _take(reader, 8))[0]
     if tag == 'l':

@@ -183,7 +183,7 @@ static Value read_byte(Value unused, Value args) {
 }
 
 /* Bias the high octet to decode signed values without wide intermediates.
- * Expand this at both validated reads so a run needs no per-word call. */
+ * Expand at validated reads so a run needs no per-word call. */
 #define WORD_AT(data, offset)                                                          \
   zx((((int)zx_number(zx_get(data, (offset) + 3)) ^ 128) - 128) * 16777216.0 +         \
      zx_number(zx_get(data, (offset) + 2)) * 65536 +                                   \
@@ -198,6 +198,70 @@ static Value read_int(Value unused, Value args) {
   }
   zx_set(cursor, 1, at + 4);
   return WORD_AT(data, at);
+}
+
+/* Streams supply the tag through their read hook. A private cursor can
+ * also consume the complete payload of an integer or a byte string here.
+ * Reserve other slots before recursion so back references see the parent. */
+static Value next_record(Value unused, Value args) {
+  (void)unused;
+  Value reader = zx_get(args, 0), pending = zx_get(args, 1);
+  int buffered = zx_length(args) == 2;
+  Value cursor = zx_get(reader, "stream"), data = zx_undefined();
+  double at = 0, length = 0;
+  int code;
+  if (buffered) {
+    data = zx_get(cursor, 0);
+    at = zx_number(zx_get(cursor, 1));
+    length = zx_length(data);
+    if (at >= length) {
+      py_throw("EOFError", "EOF read where object expected");
+    }
+    code = (int)zx_number(zx_get(data, at));
+    at++;
+    zx_set(cursor, 1, at);
+  } else {
+    code = (int)zx_number(zx_get(args, 2));
+  }
+  int tag = code & 127;
+  if (tag == 'N') {
+    return zx_null();
+  }
+  if (tag == 'T' || tag == 'F') {
+    return zx_bool(tag == 'T');
+  }
+  if (buffered && (tag == 'i' || tag == 's')) {
+    if (at + 4 > length) {
+      py_throw("EOFError", "marshal data too short");
+    }
+    Value value = WORD_AT(data, at);
+    at += 4;
+    if (tag == 's') {
+      double size = zx_number(value);
+      if (size < 0) {
+        py_throw("ValueError", "bad marshal data (bytes object size out of range)");
+      }
+      if (at + size > length) {
+        py_throw("EOFError", "marshal data too short");
+      }
+      value = zx_method(data, "slice", at, at + size);
+      at += size;
+    }
+    zx_set(cursor, 1, at);
+    if (code & 128) {
+      zxv_append(zx_get(reader, "refs"), value);
+    }
+    return value;
+  }
+  Value slot = zx_null();
+  if ((code & 128) && tag != '0' && tag != '.' && tag != 'S' && tag != 'r') {
+    Value refs = zx_get(reader, "refs");
+    slot = zx(zx_length(refs));
+    zxv_append(refs, pending);
+  }
+  zx_set(reader, "tag", zxv_char(tag));
+  zx_set(reader, "slot", slot);
+  return pending;
 }
 
 /* Consume complete words only, up to the declared number of children. A
@@ -230,6 +294,7 @@ static Value read_words(Value unused, Value args) {
 static void zx_module_init(void) {
   zxv_export("read_digits", zxv_bind(read_digits, zx_undefined()));
   zxv_export("write_digits", zxv_bind(write_digits, zx_undefined()));
+  zxv_export("next_record", zxv_bind(next_record, zx_undefined()));
   zxv_export("reader", zxv_bind(reader, zx_undefined()));
   zxv_export("finish", zxv_bind(finish, zx_undefined()));
   zxv_export("writer", zxv_bind(writer, zx_undefined()));
