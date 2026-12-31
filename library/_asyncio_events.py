@@ -10,7 +10,7 @@ from asyncio import current_task as _current, all_tasks as _all, create_task as 
 from asyncio import ensure_future as _ensure, iscoroutine, isfuture
 from contextvars import copy_context
 from asyncio import AbstractServer, BaseTransport, BufferedProtocol, CancelledError, sleep
-from asyncio import InvalidStateError
+from asyncio import InvalidStateError, gather
 from asyncio import DatagramTransport, ReadTransport, Transport, WriteTransport
 from collections import deque
 from heapq import heappop, heappush
@@ -266,6 +266,9 @@ class BaseEventLoop(AbstractEventLoop):
         self._sequence = 0
         self._debug = False
         self._tasks = set()
+        self._asyncgens = set()
+        self._asyncgens_shutdown_called = False
+        self._executor_shutdown_called = False
         self._current = None
         self._task_factory = None
         self._exception_handler = None
@@ -283,11 +286,25 @@ class BaseEventLoop(AbstractEventLoop):
     def create_future(self):
         return Future(loop=self)
 
+    def _track_asyncgen(self, generator):
+        if self._asyncgens_shutdown_called:
+            warnings.warn(f'asynchronous generator {generator!r} was scheduled after '
+                          'loop.shutdown_asyncgens() call', ResourceWarning)
+        self._asyncgens.add(generator)
+
+    def _forget_asyncgen(self, generator):
+        self._asyncgens.discard(generator)
+
+    shutdown_asyncgens = AbstractEventLoop._close_generators
+    shutdown_default_executor = AbstractEventLoop._close_executor
+
     def run_in_executor(self, executor, func, *args):
         self._check_closed()
         if self._debug:
             self._check_callback(func, 'run_in_executor')
         if executor is None:
+            if self._executor_shutdown_called:
+                raise RuntimeError('Executor shutdown has been called')
             raise NotImplementedError('the default executor requires worker threads')
         return wrap_future(executor.submit(func, *args), loop=self)
 
@@ -476,6 +493,7 @@ class BaseEventLoop(AbstractEventLoop):
         if self.is_running():
             raise RuntimeError('Cannot close a running event loop')
         self._closed = True
+        self._asyncgens.clear()
         self._ready.clear()
         self._scheduled.clear()
 
@@ -999,6 +1017,85 @@ def get_event_loop():
 
 def set_event_loop(loop):
     get_event_loop_policy().set_event_loop(loop)
+
+
+class Runner:
+    """Run several coroutines on one loop with a shared default context."""
+
+    def __init__(self, *, debug=None, loop_factory=None):
+        self._debug = debug
+        self._factory = loop_factory
+        self._loop = None
+        self._closed = False
+
+    def __enter__(self):
+        self.get_loop()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def get_loop(self):
+        if self._closed:
+            raise RuntimeError('Runner is closed')
+        if self._loop is None:
+            if self._factory is None:
+                loop = new_event_loop()
+                set_event_loop(loop)
+            else:
+                loop = self._factory()
+            if self._debug is not None:
+                loop.set_debug(self._debug)
+            self._context = copy_context()
+            self._loop = loop
+        return self._loop
+
+    def run(self, coro, *, context=None):
+        if not iscoroutine(coro):
+            raise ValueError('a coroutine was expected, got ' + repr(coro))
+        try:
+            get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError('Runner.run() cannot be called from a running event loop')
+        loop = self.get_loop()
+        if context is None:
+            context = self._context
+        return loop.run_until_complete(loop.create_task(coro, context=context))
+
+    def close(self):
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            _cancel_tasks(loop)
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(loop.shutdown_default_executor(300))
+        finally:
+            if self._factory is None:
+                set_event_loop(None)
+            loop.close()
+            self._loop = None
+            self._closed = True
+
+
+def _cancel_tasks(loop):
+    tasks = all_tasks(loop)
+    if not tasks:
+        return
+    # Request every cancellation before resuming any task. Cleanup can await
+    # another task in the same group, including one that suppresses cancellation.
+    for task in tasks:
+        task.cancel()
+    loop.run_until_complete(gather(*tasks, return_exceptions=True))
+    for task in tasks:
+        if not task.cancelled():
+            error = task.exception()
+            if error is not None:
+                loop.call_exception_handler({
+                    'message': 'unhandled exception during asyncio.run() shutdown',
+                    'exception': error, 'task': task})
 
 
 Future._get_loop = get_event_loop

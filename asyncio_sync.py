@@ -886,6 +886,23 @@ class AbstractEventLoop:
     def close(self):
         raise NotImplementedError()
 
+    async def _close_generators(self):
+        self._asyncgens_shutdown_called = True
+        if not self._asyncgens:
+            return
+        closing = list(self._asyncgens)
+        self._asyncgens.clear()
+        results = await gather(*[gen.aclose() for gen in closing], return_exceptions=True)
+        for result, gen in zip(results, closing):
+            if isinstance(result, Exception):
+                self.call_exception_handler({
+                    'message': f'an error occurred during closing of asynchronous generator {gen!r}',
+                    'exception': result, 'asyncgen': gen})
+
+    async def _close_executor(self, timeout=None):
+        # Only application-owned executors can be submitted to this loop.
+        self._executor_shutdown_called = True
+
     async def shutdown_asyncgens(self):
         raise NotImplementedError()
 

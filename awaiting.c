@@ -21,7 +21,7 @@ static Value failed(Value target, Value args) {
 
 /* Coroutines */
 
-static Value start(Value coroutine) {
+static Value claim(Value coroutine) {
   Value action = zx_get(coroutine, "$action");
   if (zx_truth(zx_get(coroutine, "$used"))) {
     if (py_absent(action)) {
@@ -32,6 +32,11 @@ static Value start(Value coroutine) {
                                  : "cannot reuse already awaited aclose()/athrow()");
   }
   zx_set(coroutine, "$used", zx_bool(1));
+  return action;
+}
+
+static Value start(Value coroutine) {
+  Value action = claim(coroutine);
   Value body = zx_get(coroutine, "$start");
   return py_absent(action) ? zxv_call0(body)
                            : zxv_call2(body, action, zx_get(coroutine, "$input"));
@@ -70,6 +75,38 @@ static Value coroutine(Value body) {
   Value self = deferred(zx_get(body, "run"));
   coroutine_methods(self, zx_get(body, "resume"));
   return self;
+}
+
+/* A selector loop advances the request with send(None) instead of waiting
+ * through then(). Preserve the yielded Python value, even if it is awaitable. */
+static Value resume_request(Value request, Value args) {
+  Value method = zx_get(args, 0), value = zx_get(args, 1);
+  if (zx_equal(method, "close")) {
+    zx_set(request, "$used", zx_bool(1));
+    return zx_null();
+  }
+  Value action = claim(request), input = zx_get(request, "$input");
+  int close = zx_equal(action, "aclose");
+  if (zx_equal(method, "throw")) {
+    action = zx("athrow");
+    input = zxv_bind(itself, value);
+  } else if (!py_absent(value)) {
+    if (!zx_equal(action, "anext")) {
+      zx_set(request, "$used", zx_bool(0));
+      py_throw("RuntimeError", "can't send non-None value to a just-started coroutine");
+    }
+    input = value;
+  }
+  Value resume = zx_get(zx_get(request, "$start"), "$step");
+  Value step = zxv_call2(resume, action, input);
+  if (close && !zx_truth(zx_get(step, "done"))) {
+    py_throw("RuntimeError", "async generator ignored GeneratorExit");
+  }
+  Value registry = zx_import("./exception_registry.c", "registry");
+  Value stop = zx_get(zx_get(registry, "types"), "StopIteration");
+  zxv_throw(zx_truth(zx_get(step, "done")) ? zxv_call0(stop)
+                                           : zxv_call1(stop, zx_get(step, "value")));
+  return zx_undefined();
 }
 
 /* asend and athrow return single-use awaitables. Check the method signature at
@@ -112,6 +149,7 @@ static Value generator_request(Value binding, Value args) {
   Value request = deferred(zx_get(binding, 0));
   zx_set(request, "$action", send || advance ? zx("anext") : name);
   zx_set(request, "$input", input);
+  coroutine_methods(request, zxv_bind(resume_request, request));
   return request;
 }
 

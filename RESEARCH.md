@@ -808,7 +808,19 @@ the parent task. A task that finishes in this step drops its coroutine from
 the constructor. Eager execution on the implicit scheduler and executor
 threads remain unsupported.
 
-# Application-provided executors
+## Runner and loop shutdown
+
+`Runner` follows CPython 3.13.5 `Lib/asyncio/runners.py` and
+`Lib/asyncio/base_events.py` (PSF license). It reuses one loop and context,
+cancels all remaining tasks before awaiting them together and reports errors
+from task and generator cleanup through the loop's handler. Generator requests
+share the existing single-use check and generator frame when driven by `send`
+or the scheduler. The loop tracks generators from first iteration until
+completion or shutdown. ZX retains references during this interval. The loop
+records default executor shutdown even when it has no workers. There is no
+Python process signal handler for Runner or automatic garbage collection hook.
+
+## Application-provided executors
 
 `library/concurrent/futures` adapts CPython 3.13.5
 `Lib/concurrent/futures/_base.py` and `Lib/concurrent/futures/__init__.py`
