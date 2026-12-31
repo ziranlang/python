@@ -791,3 +791,13 @@ pending wakeup or ready callback. Sleep registers its timer on the active
 loop and removes it on interruption. Tasks created inside `asyncio.run()`
 use the existing C99 scheduler. No other event library or host thread is
 required. Eager execution and executor threads remain unsupported.
+
+# Explicit weakref finalizers
+
+`library/weakref.py` uses the existing Python reference adapter and keeps the
+callback and arguments on each handle. CPython 3.13.5 `Lib/weakref.py` under
+[the PSF license](LICENSE-CPython.txt) and local comparisons establish when
+`peek`, `detach`, recursive calls and exceptions consume the callback.
+The current ZX reference wrapper retains its target. There is no collector
+notification or interpreter exit dispatch, so only explicit invocation and
+detachment are supported. The `atexit` flag records the user's preference.
