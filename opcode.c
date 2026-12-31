@@ -2,6 +2,7 @@
 #include <zx.h>
 #include "py_args.h"
 #include "py_numeric.h"
+#include "py_warnings.h"
 #define OPCODE_INVALID (-9223372036854775807LL - 1)
 #include "opcode_behavior.h"
 
@@ -17,6 +18,11 @@ static int integer(Value value, Value operand_limits) {
       }
       value = zx_method(value, "__index__");
       kind = zxv_typeof(value);
+      if (zx_equal(kind, "boolean")) {
+        py_deprecated("__index__ returned non-int (type bool).  The ability to return "
+                      "an instance of a strict subclass of int is deprecated, and "
+                      "may be removed in a future version of Python.");
+      }
     }
     if (zx_equal(kind, "bigint")) {
       /* Check the full signed range before extracting the low word. */
