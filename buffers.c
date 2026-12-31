@@ -3,22 +3,6 @@
 
 /* A view retains the exporter, including when it is sliced again. Only a
  * bytearray can resize, and only after every live view has been released. */
-static int integer(Value value) {
-  double n = zx_number(value);
-  if (!zxv_is_number(value) || n != floor(n) || fabs(n) > 2147483647) {
-    py_throw("TypeError", "expected an integer");
-  }
-  return (int)n;
-}
-
-static Value checked_byte(Value value) {
-  int n = integer(value);
-  if (n < 0 || n > 255) {
-    py_throw("ValueError", "byte must be in range(0, 256)");
-  }
-  return value;
-}
-
 static int length(Value self) {
   if (zx_truth(zx_get(self, "$released"))) {
     py_throw_val("ValueError", zx_join("operation forbidden on released ",
@@ -78,18 +62,79 @@ static int is_index(Value key) {
           zx_equal(zxv_typeof(zx_get(key, "__index__")), "function"));
 }
 
-static int position(Value self, Value key, int writing) {
-  int n = length(self);
-  if (!zx_truth(zx_get(self, "$view"))) {
-    int i = integer(key);
-    if (i < 0) {
-      i += n;
-    }
-    if (i < 0 || i >= n) {
-      py_throw("IndexError", "byte index out of range");
-    }
-    return i;
+/* Index conversion can run arbitrary Python code, including resizing the
+ * target. Resolve the key and value before consulting the current storage. */
+enum { ARRAY_BYTE, ARRAY_KEY, ARRAY_SIZE };
+
+static long long array_integer(Value value, int role) {
+  if (zxv_is_number(value) && !py_is_float(value)) {
+    return py_slice_integer(value);
   }
+  Value original = value;
+  if (!py_is_real(value) && !zx_equal(zxv_typeof(value), "bigint") && is_index(value)) {
+    value = zxv_method0(value, "__index__");
+    if ((!py_is_real(value) || py_is_float(value)) &&
+        !zx_equal(zxv_typeof(value), "bigint")) {
+      if (role == ARRAY_SIZE) {
+        py_throw_val("TypeError", zx_join("cannot convert '", py_type_name(original),
+                                          "' object to bytearray"));
+      }
+      py_throw_val("TypeError", zx_join("__index__ returned non-int (type ",
+                                        py_type_name(value), ")"));
+    }
+  }
+  if (zx_equal(zxv_typeof(value), "bigint")) {
+    char *text = py_cstr(zxv_to_string(value), NULL);
+    const char *digits = text + (text[0] == '-');
+    const char *limit = text[0] == '-' ? "9223372036854775808" : "9223372036854775807";
+    int overflow =
+        strlen(digits) > 19 || (strlen(digits) == 19 && strcmp(digits, limit) > 0);
+    long long n = overflow ? 0 : strtoll(text, NULL, 10);
+    free(text);
+    if (overflow) {
+      if (role == ARRAY_BYTE) {
+        py_throw("ValueError", "byte must be in range(0, 256)");
+      }
+      Value type =
+          zx_equal(zxv_typeof(original), "bigint") ? zx("int") : py_type_name(original);
+      py_throw_val(role == ARRAY_SIZE ? "OverflowError" : "IndexError",
+                   zx_join("cannot fit '", type, "' into an index-sized integer"));
+    }
+    return n;
+  }
+  if (!py_is_real(value) || py_is_float(value)) {
+    if (role == ARRAY_KEY) {
+      py_throw_val("TypeError",
+                   zx_join("bytearray indices must be integers or slices, not ",
+                           py_type_name(value)));
+    }
+    py_throw_val("TypeError", zx_join("'", py_type_name(value),
+                                      "' object cannot be interpreted as an integer"));
+  }
+  return py_slice_integer(value);
+}
+
+static Value checked_byte(Value value) {
+  long long n = array_integer(value, ARRAY_BYTE);
+  if (n < 0 || n > 255) {
+    py_throw("ValueError", "byte must be in range(0, 256)");
+  }
+  return zx(n);
+}
+
+static int array_position(Value self, long long i) {
+  int n = length(self);
+  if (i < 0) {
+    i += n;
+  }
+  if (i < 0 || i >= n) {
+    py_throw("IndexError", "bytearray index out of range");
+  }
+  return (int)i;
+}
+
+static int view_position(Value self, Value key, int writing) {
+  length(self);
   Value shape = zx_get(self, "$shape");
   int dims = zx_length(shape),
       tuple = zxv_is_array(key) && zx_truth(zx_get(key, "$tuple"));
@@ -149,7 +194,10 @@ static Value read_item(Value self, Value args) {
     length(self);
     return self;
   }
-  return read_at(self, position(self, key, 0));
+  int at = zx_truth(zx_get(self, "$view"))
+               ? view_position(self, key, 0)
+               : array_position(self, array_integer(key, ARRAY_KEY));
+  return read_at(self, at);
 }
 
 static Value write_slice(Value self, Value key, Value source);
@@ -167,21 +215,25 @@ static Value write_item(Value self, Value args) {
     }
     return write_array_slice(self, key, zx_get(args, 1));
   }
-  int at = position(self, key, 1);
+  if (!zx_truth(zx_get(self, "$view"))) {
+    long long index = array_integer(key, ARRAY_KEY);
+    Value byte = checked_byte(zx_get(args, 1));
+    int at = array_position(self, index);
+    zx_set(zx_get(self, "$data"), at, byte);
+    return zx_null();
+  }
+  int at = view_position(self, key, 1);
   Value data = zx_get(self, "$data"), codec = zx_get(self, "$codec"),
         value = zx_get(args, 1);
   if (py_absent(codec)) {
-    if (zx_truth(zx_get(self, "$view"))) {
-      if (!is_index(value)) {
-        py_throw("TypeError", "memoryview: invalid type for format 'B'");
-      }
-      long long b = py_slice_integer(value);
-      if (b < 0 || b > 255) {
-        py_throw("ValueError", "memoryview: invalid value for format 'B'");
-      }
-      value = zx(b);
+    if (!is_index(value)) {
+      py_throw("TypeError", "memoryview: invalid type for format 'B'");
     }
-    zx_set(data, at, checked_byte(value));
+    long long b = py_slice_integer(value);
+    if (b < 0 || b > 255) {
+      py_throw("ValueError", "memoryview: invalid value for format 'B'");
+    }
+    zx_set(data, at, zx(b));
   } else {
     Value item = zx_method(codec, "pack", value);
     for (int i = 0; i < zx_length(item); i++) {
@@ -285,11 +337,12 @@ static Value iterate(Value self, Value args) {
 }
 
 static Value grow(Value self, Value args) {
+  Value byte = checked_byte(zx_get(args, 0));
   if (zx_truth(zx_get(self, "$exports"))) {
-    py_throw("BufferError", "cannot resize an exported bytearray");
+    py_throw("BufferError", "Existing exports of data: object cannot be re-sized");
   }
   int n = length(self);
-  zx_set(zx_get(self, "$data"), n, checked_byte(zx_get(args, 0)));
+  zx_set(zx_get(self, "$data"), n, byte);
   zx_set(self, "$count", n + 1);
   return zx_null();
 }
@@ -317,18 +370,8 @@ static Value erase_bytes(Value self, Value args) {
       }
     }
   } else {
-    if (!is_index(key)) {
-      py_throw_val("TypeError",
-                   zx_join("bytearray indices must be integers or slices, not ",
-                           py_type_name(key)));
-    }
-    next = py_slice_integer(key);
-    if (next < 0) {
-      next += n;
-    }
-    if (next < 0 || next >= n) {
-      py_throw("IndexError", "bytearray index out of range");
-    }
+    next = array_position(self, array_integer(key, ARRAY_KEY));
+    n = length(self);
   }
   if (zx_truth(zx_get(self, "$exports"))) {
     py_throw("BufferError", "Existing exports of data: object cannot be re-sized");
@@ -383,17 +426,7 @@ static Value replacement_bytes(Value source) {
   }
   Value bytes = py_to_array(source);
   for (int i = 0; i < zx_length(bytes); i++) {
-    Value item = zx_get(bytes, i);
-    if (!is_index(item)) {
-      py_throw_val("TypeError",
-                   zx_join("'", py_type_name(item),
-                           "' object cannot be interpreted as an integer"));
-    }
-    long long b = py_slice_integer(item);
-    if (b < 0 || b > 255) {
-      py_throw("ValueError", "byte must be in range(0, 256)");
-    }
-    zx_set(bytes, i, zx(b));
+    zx_set(bytes, i, checked_byte(zx_get(bytes, i)));
   }
   return bytes;
 }
@@ -796,11 +829,18 @@ static Value make_array(Value unused, Value args) {
   if (!zx_length(args)) {
     return wrap_array(data);
   }
-  if (zx_length(args) != 1 || py_absent(object) || zxv_is_string(object)) {
+  if (zx_length(args) != 1 || zxv_is_string(object)) {
     py_throw("TypeError", "expected a byte count or iterable");
   }
-  if (zxv_is_number(object)) {
-    int n = integer(object);
+  if (py_absent(object) || py_is_float(object)) {
+    py_throw_val("TypeError", zx_join("cannot convert '", py_type_name(object),
+                                      "' object to bytearray"));
+  }
+  if (is_index(object) || zx_equal(zxv_typeof(object), "bigint")) {
+    long long n = array_integer(object, ARRAY_SIZE);
+    if (n > 2147483647) {
+      py_throw("MemoryError", "");
+    }
     if (n < 0) {
       py_throw("ValueError", "negative count");
     }
@@ -814,7 +854,7 @@ static Value make_array(Value unused, Value args) {
       return wrap_array(data);
     }
     for (int i = 0; i < zx_length(data); i++) {
-      checked_byte(zx_get(data, i));
+      zx_set(data, i, checked_byte(zx_get(data, i)));
     }
   }
   return wrap_array(data);
