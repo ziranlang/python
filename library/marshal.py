@@ -169,14 +169,6 @@ class _FileReader:
         return bytes(data) if count == n else b''
 
 
-def _plain_buffer(file):
-    if type(file) is not _io.BytesIO:
-        return False
-    original = getattr(file, '$bufferMethods', None)
-    return (original is not None and file.readinto is original[0] and
-            file.read is original[1] and file.seek is original[2] and file.tell is original[3])
-
-
 def _take(reader, n):
     if reader.buffered:
         return _marshal_records.take(reader.stream, n)
@@ -270,26 +262,6 @@ def _read(reader, context='object', target=None, key=None):
     return value
 
 
-def _integer_prefix(reader, n, values):
-    # Only look ahead in a plain in-memory buffer. Restore the cursor
-    # before returning so a following record remains available to load().
-    if reader.buffered:
-        _marshal_records.read_words(reader.stream, values, reader.refs, n)
-        return
-    if not reader.seekable:
-        return
-    while n >= 16:
-        pos = reader.stream.tell()
-        data = reader.stream.read(5 * min(n, 256))
-        count = _marshal_records.read_words([data, 0], values, reader.refs, n)
-        if count * 5 != len(data):
-            reader.stream.seek(pos + count * 5)
-            return
-        if not count:
-            return
-        n -= count
-
-
 def _read_payload(reader, tag, slot):
     if tag == 'i':
         return _read_int(reader)
@@ -314,7 +286,8 @@ def _read_payload(reader, tag, slot):
     if tag in '()':
         n = _read_byte(reader) if tag == ')' else _size(reader, 'tuple')
         values = []
-        _integer_prefix(reader, n, values)
+        if reader.buffered:
+            _marshal_records.read_words(reader.stream, values, reader.refs, n)
         for i in range(len(values), n):
             values.append(_read(reader, 'tuple'))
         return tuple(values)
@@ -323,7 +296,8 @@ def _read_payload(reader, tag, slot):
         if slot is not None:
             reader.refs[slot] = values
         n = _size(reader, 'list')
-        _integer_prefix(reader, n, values)
+        if reader.buffered:
+            _marshal_records.read_words(reader.stream, values, reader.refs, n)
         for i in range(len(values), n):
             values.append(_read(reader, 'list', values, i))
         return values
@@ -373,7 +347,7 @@ def _buffer(data):
 
 
 def loads(bytes, /, *, allow_code=True):
-    reader = _marshal_records.reader([_buffer(bytes), 0], allow_code, True, True)
+    reader = _marshal_records.reader([_buffer(bytes), 0], allow_code, True)
     return _finish(reader)
 
 
@@ -381,6 +355,11 @@ def load(file, /, *, allow_code=True):
     probe = file.read(0)
     if not isinstance(probe, bytes):
         raise TypeError('file.read() returned not bytes but ' + type(probe).__name__)
-    seekable = _plain_buffer(file)
-    stream = file if seekable else _FileReader(file)
-    return _finish(_marshal_records.reader(stream, allow_code, False, seekable))
+    if type(file) is _io.BytesIO:
+        cursor = _marshal_records.file_cursor(file)
+        if cursor is not None:
+            try:
+                return _finish(_marshal_records.reader(cursor, allow_code, True))
+            finally:
+                file.seek(cursor[1])
+    return _finish(_marshal_records.reader(_FileReader(file), allow_code, False))

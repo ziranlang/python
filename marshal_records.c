@@ -105,6 +105,39 @@ static Value write_digits(Value unused, Value args) {
   return zx_null();
 }
 
+/* The third cursor entry distinguishes file reads from loads(). A short
+ * file read consumes the available bytes and has its own EOF diagnostic. */
+static void short_read(Value cursor, double length) {
+  if (zx_length(cursor) == 3) {
+    zx_set(cursor, 1, length);
+    py_throw("EOFError", "EOF read where not expected");
+  }
+  py_throw("EOFError", "marshal data too short");
+}
+
+/* Only an exact BytesIO with all original hooks can lend its backing store.
+ * read(0) has already checked that the stream is open. */
+static Value file_cursor(Value unused, Value args) {
+  (void)unused;
+  Value file = zx_get(args, 0), methods = zx_get(file, "$bufferMethods");
+  if (py_absent(methods) || !zxv_same(zx_get(file, "readinto"), zx_get(methods, 0)) ||
+      !zxv_same(zx_get(file, "read"), zx_get(methods, 1)) ||
+      !zxv_same(zx_get(file, "seek"), zx_get(methods, 2)) ||
+      !zxv_same(zx_get(file, "tell"), zx_get(methods, 3))) {
+    return zx_null();
+  }
+  return zx_list(zx_get(file, "$data"), zx_get(file, "$pos"), file);
+}
+
+/* Writable exports use a growable array. The decoded value must own bytes
+ * independent of subsequent writes through the stream or a live view. */
+static Value slice_bytes(Value data, double start, double end) {
+  if (zxv_is_array(data)) {
+    return zxv_new_bytes(zxv_range(data, start, end - start));
+  }
+  return zx_method(data, "slice", start, end);
+}
+
 /* Check each digit before fetching the next pair. An invalid digit takes
  * precedence over truncation later in the same group. */
 static Value read_digits(Value unused, Value args) {
@@ -115,14 +148,16 @@ static Value read_digits(Value unused, Value args) {
   double part = 0, weight = 1;
   for (int i = 0; i < 3 && i < left; i++, at += 2) {
     if (at + 2 > length) {
-      py_throw("EOFError", "marshal data too short");
+      short_read(cursor, length);
     }
     unsigned digit = (unsigned)zx_number(zx_get(data, at)) +
                      (unsigned)zx_number(zx_get(data, at + 1)) * 256;
     if (digit >= 32768) {
+      zx_set(cursor, 1, at + 2);
       py_throw("ValueError", "bad marshal data (digit out of range in long)");
     }
     if (!digit && i + 1 == left) {
+      zx_set(cursor, 1, at + 2);
       py_throw("ValueError", "bad marshal data (unnormalized long data)");
     }
     part += digit * weight;
@@ -153,21 +188,19 @@ static Value finish(Value unused, Value args) {
 static Value reader(Value unused, Value args) {
   (void)unused;
   return zx_props("stream", zx_get(args, 0), "allow_code", zx_get(args, 1), "buffered",
-                  zx_get(args, 2), "seekable", zx_get(args, 3), "refs", zx_array(),
-                  "fixups", zx_array());
+                  zx_get(args, 2), "refs", zx_array(), "fixups", zx_array());
 }
 
-/* loads() owns a private [bytes, position] cursor. Unlike load(), it has no
- * file hooks, and does not need a stream object or a copy of the input. */
 static Value take(Value unused, Value args) {
   (void)unused;
   Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
   double start = zx_number(zx_get(cursor, 1)), end = start + zx_number(zx_get(args, 1));
-  if (end > zx_length(data)) {
-    py_throw("EOFError", "marshal data too short");
+  double length = zx_length(data);
+  if (end > length) {
+    short_read(cursor, length);
   }
   zx_set(cursor, 1, end);
-  return zx_method(data, "slice", start, end);
+  return slice_bytes(data, start, end);
 }
 
 static Value read_byte(Value unused, Value args) {
@@ -193,8 +226,9 @@ static Value read_int(Value unused, Value args) {
   (void)unused;
   Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
   double at = zx_number(zx_get(cursor, 1));
-  if (at + 4 > zx_length(data)) {
-    py_throw("EOFError", "marshal data too short");
+  double length = zx_length(data);
+  if (at + 4 > length) {
+    short_read(cursor, length);
   }
   zx_set(cursor, 1, at + 4);
   return WORD_AT(data, at);
@@ -232,19 +266,20 @@ static Value next_record(Value unused, Value args) {
   }
   if (buffered && (tag == 'i' || tag == 's')) {
     if (at + 4 > length) {
-      py_throw("EOFError", "marshal data too short");
+      short_read(cursor, length);
     }
     Value value = WORD_AT(data, at);
     at += 4;
     if (tag == 's') {
+      zx_set(cursor, 1, at);
       double size = zx_number(value);
       if (size < 0) {
         py_throw("ValueError", "bad marshal data (bytes object size out of range)");
       }
       if (at + size > length) {
-        py_throw("EOFError", "marshal data too short");
+        short_read(cursor, length);
       }
-      value = zx_method(data, "slice", at, at + size);
+      value = slice_bytes(data, at, at + size);
       at += size;
     }
     zx_set(cursor, 1, at);
@@ -295,6 +330,7 @@ static void zx_module_init(void) {
   zxv_export("read_digits", zxv_bind(read_digits, zx_undefined()));
   zxv_export("write_digits", zxv_bind(write_digits, zx_undefined()));
   zxv_export("next_record", zxv_bind(next_record, zx_undefined()));
+  zxv_export("file_cursor", zxv_bind(file_cursor, zx_undefined()));
   zxv_export("reader", zxv_bind(reader, zx_undefined()));
   zxv_export("finish", zxv_bind(finish, zx_undefined()));
   zxv_export("writer", zxv_bind(writer, zx_undefined()));
