@@ -146,7 +146,12 @@ static Value generator_request(Value binding, Value args) {
   }
   /* Each awaitable owns its pending input. Calling the shared resume function
    * from start avoids a separate argument list and bound callback per send. */
-  Value request = deferred(zx_get(binding, 0));
+  Value start = zx_get(binding, 0);
+  Value hook = zx_get(start, "$register");
+  if (!py_absent(hook)) {
+    zxv_call0(hook);
+  }
+  Value request = deferred(start);
   zx_set(request, "$action", send || advance ? zx("anext") : name);
   zx_set(request, "$input", input);
   coroutine_methods(request, zxv_bind(resume_request, request));

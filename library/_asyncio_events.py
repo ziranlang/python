@@ -221,7 +221,7 @@ class Task(Future):
                 waiting = self._coro.throw(error)
         except StopIteration as stop:
             if self._cancel_error is None:
-                self._resolve(stop.value if stop.args else None)
+                self._resolve(stop.value)
             else:
                 self._cancel(*self._cancel_error.args)
         except CancelledError as cancelled:
