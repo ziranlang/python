@@ -1,67 +1,60 @@
 /* CPython bytecode introspection, not ZX execution. See OPCODE_METADATA.md. */
-#include <limits.h>
 #include <zx.h>
-#include "py_common.h"
+#include "py_args.h"
+#include "py_numeric.h"
 #define OPCODE_INVALID (-9223372036854775807LL - 1)
 #include "opcode_behavior.h"
 
 /* Clinic's opcode is a C int; oparg is a C long narrowed to int afterward.
  * Keep wide inputs out of an unchecked floating-to-integer conversion. */
-static double integer(Value value, int long_argument) {
-  if (py_is_float(value)) {
+static int integer(Value value, Value operand_limits) {
+  if (!zxv_is_number(value)) {
+    Value kind = zxv_typeof(value);
+    if (!zx_equal(kind, "boolean") && !zx_equal(kind, "bigint")) {
+      Value method = py_absent(value) ? zx_undefined() : zx_get(value, "__index__");
+      if (py_is_float(value) || !zx_equal(zxv_typeof(method), "function")) {
+        py_throw("TypeError", "object cannot be interpreted as an integer");
+      }
+      value = zx_method(value, "__index__");
+      kind = zxv_typeof(value);
+    }
+    if (zx_equal(kind, "bigint")) {
+      /* Check the full signed range before extracting the low word. */
+      int long_argument = !zx_equal(operand_limits, zx_null());
+      Value lower = long_argument ? zx_get(operand_limits, 0)
+                                  : zx_call(zxv_builtin(114), -2147483648.0);
+      Value upper = long_argument ? zx_get(operand_limits, 1)
+                                  : zx_call(zxv_builtin(114), 2147483648.0);
+      if (zxv_integer_less(value, lower) || !zxv_integer_less(value, upper)) {
+        py_throw("OverflowError", "Python int too large to convert to C integer");
+      }
+      if (long_argument) {
+        value = zxv_integer_remainder(value, zx_get(operand_limits, 2));
+      }
+      return (int)opcode_signed32((long long)zx_number(zxv_digits(value, 10)));
+    }
+    if (zx_equal(kind, "boolean")) {
+      return zx_truth(value);
+    }
+    if (!zxv_is_number(value)) {
+      py_throw("TypeError", "__index__ returned non-int");
+    }
+  }
+  double number = zxv_as_number(value);
+  if (!isfinite(number) || floor(number) != number ||
+      (number == 0 && signbit(number))) {
     py_throw("TypeError", "object cannot be interpreted as an integer");
   }
-  if (zxv_is_number(value)) {
-    return zxv_as_number(value);
+  if (number >= -2147483648.0 && number <= 2147483647.0) {
+    return (int)number;
   }
-  Value kind = zxv_typeof(value);
-  if (!zx_equal(kind, "boolean") && !zx_equal(kind, "bigint")) {
-    Value method = py_absent(value) ? zx_undefined() : zx_get(value, "__index__");
-    if (!zx_equal(zxv_typeof(method), "function")) {
-      py_throw("TypeError", "object cannot be interpreted as an integer");
-    }
-    value = zx_method(value, "__index__");
-    kind = zxv_typeof(value);
-  }
-  if (zx_equal(kind, "bigint")) {
-    char *text = py_cstr(value, NULL);
-    int negative = text[0] == '-';
-    const char *digits = text + negative;
-    const char *limit = long_argument
-                            ? (negative ? "9223372036854775808" : "9223372036854775807")
-                            : (negative ? "2147483648" : "2147483647");
-    if (strlen(digits) > strlen(limit) ||
-        (strlen(digits) == strlen(limit) && strcmp(digits, limit) > 0)) {
-      free(text);
-      py_throw("OverflowError", "Python int too large to convert to C integer");
-    }
-    double number = 0;
-    size_t i = negative ? 1 : 0;
-    for (; text[i]; i++) {
-      number = fmod(number * 10 + text[i] - '0', 4294967296.0);
-    }
-    if (negative) {
-      number = -number;
-    }
-    free(text);
-    return number;
-  }
-  if (py_is_float(value) || (!zxv_is_number(value) && !zx_equal(kind, "boolean"))) {
-    py_throw("TypeError", "__index__ returned non-int");
-  }
-  double number = zx_number(value);
-  if (!isfinite(number) || floor(number) != number) {
-    py_throw("TypeError", "object cannot be interpreted as an integer");
-  }
-  return number;
-}
-
-static int opcode_argument(Value value) {
-  double number = integer(value, 0);
-  if (number < -2147483648.0 || number > 2147483647.0) {
+  if (zx_equal(operand_limits, zx_null())) {
     py_throw("OverflowError", "Python int too large to convert to C int");
   }
-  return (int)number;
+  if (number < -0x1p63 || number >= 0x1p63) {
+    py_throw("OverflowError", "Python int too large to convert to C long");
+  }
+  return (int)opcode_signed32((long long)number);
 }
 
 static Value classify(Value mask, Value args) {
@@ -76,36 +69,30 @@ static Value classify(Value mask, Value args) {
     }
     value = py_require_arg(args, n, 0, kw, "opcode");
   }
-  int op = opcode_argument(value);
+  int op = integer(value, zx_null());
   unsigned flags = op >= 0 && op < 268 ? opcode_flags[op] : 0;
   return zx_bool((flags & 128) && (flags & (unsigned)zx_number(mask)));
 }
 
-static Value effect(Value self, Value args) {
-  (void)self;
+static Value effect(Value operand_limits, Value args) {
   Value kw;
   size_t n = py_split_args(args, &kw);
-  const char *const names[] = {"jump"};
-  py_validate_keywords(kw, 0, names, 1);
+  Value jump = zx_null();
+  if (!py_absent(kw)) {
+    Value keys = zxv_keys(kw);
+    if (zxv_length(keys)) {
+      if (zxv_length(keys) != 1 || !zx_equal(zx_get(keys, 0), "jump")) {
+        py_throw("TypeError", "unexpected keyword argument");
+      }
+      jump = zx_get(kw, "jump");
+    }
+  }
   if (n < 1 || n > 2) {
     py_throw("TypeError", "stack_effect expected one or two positional arguments");
   }
-  int op = opcode_argument(zx_get(args, 0));
+  int op = integer(zx_get(args, 0), zx_null());
   Value arg = n > 1 ? zx_get(args, 1) : zx_null();
-  int operand = 0;
-  if (!py_absent(arg)) {
-    double number = integer(arg, 1);
-    if (number < -9223372036854775808.0 || number >= 9223372036854775808.0) {
-      py_throw("OverflowError", "Python int too large to convert to C long");
-    }
-    /* Match CPython's narrowing independently of the host C int width. */
-    double narrowed = fmod(number, 4294967296.0);
-    if (narrowed < 0) {
-      narrowed += 4294967296.0;
-    }
-    operand = narrowed >= 2147483648.0 ? (int)(narrowed - 4294967296.0) : (int)narrowed;
-  }
-  Value jump = py_arg(args, 0, 0, kw, "jump", zx_null());
+  int operand = py_absent(arg) ? 0 : integer(arg, operand_limits);
   int branch = -1;
   if (!py_absent(jump)) {
     if (!zx_equal(zxv_typeof(jump), "boolean")) {
@@ -163,7 +150,10 @@ static void zx_module_init(void) {
   zxv_export("has_local", zxv_bind(classify, zx(32)));
   zxv_export("has_exc", zxv_bind(classify, zx(64)));
   zxv_export("is_valid", zxv_bind(classify, zx(128)));
-  zxv_export("stack_effect", zxv_bind(effect, zx_null()));
+  Value bigint = zxv_builtin(114);
+  Value limits = zx_list(zx_call(bigint, -0x1p63), zx_call(bigint, 0x1p63),
+                         zx_call(bigint, 0x1p32));
+  zxv_export("stack_effect", zxv_bind(effect, limits));
   zxv_export("get_intrinsic1_descs", zxv_bind(descriptions, zx(1)));
   zxv_export("get_intrinsic2_descs", zxv_bind(descriptions, zx(2)));
   zxv_export("get_nb_ops", zxv_bind(nb_ops, zx_null()));
