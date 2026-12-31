@@ -193,6 +193,7 @@
     "library/ftplib.py",
     "library/imaplib.py",
     "library/poplib.py",
+    "library/rlcompleter.py",
     "library/smtplib.py",
     "library/traceback.py",
     "library/unittest/__init__.py",
