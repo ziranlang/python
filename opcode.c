@@ -40,7 +40,9 @@ static int convert_integer(Value value, Value operand_limits, int need_value) {
       if (long_argument) {
         value = zxv_integer_remainder(value, zx_get(operand_limits, 2));
       }
-      return (int)opcode_signed32((long long)zx_number(zxv_digits(value, 10)));
+      /* Number() is exact after the range check and low-word reduction. */
+      return (int)opcode_signed32(
+          (long long)zx_number(zx_call(zxv_builtin(32), value)));
     }
     if (zx_equal(kind, "boolean")) {
       return zx_truth(value);
@@ -68,7 +70,7 @@ static int convert_integer(Value value, Value operand_limits, int need_value) {
 
 /* Keep common integers in the callback. Validate before casting, including
  * negative zero, which represents a float in the Python value model. */
-#define READ_INTEGER(out, input, limits, need_value)                                   \
+#define READ_OPCODE(out, input)                                                        \
   do {                                                                                 \
     Value raw = (input);                                                               \
     if (zxv_is_number(raw)) {                                                          \
@@ -79,7 +81,7 @@ static int convert_integer(Value value, Value operand_limits, int need_value) {
         break;                                                                         \
       }                                                                                \
     }                                                                                  \
-    (out) = convert_integer(raw, limits, need_value);                                  \
+    (out) = convert_integer(raw, zx_null(), 1);                                        \
   } while (0)
 
 static Value classify(Value mask, Value args) {
@@ -95,7 +97,7 @@ static Value classify(Value mask, Value args) {
     value = py_require_arg(args, n, 0, kw, "opcode");
   }
   int op;
-  READ_INTEGER(op, value, zx_null(), 1);
+  READ_OPCODE(op, value);
   unsigned flags = op >= 0 && op < 268 ? opcode_flags[op] : 0;
   return zx_bool((flags & 128) && (flags & (unsigned)zx_number(mask)));
 }
@@ -126,14 +128,21 @@ static Value effect(Value operand_limits, Value args) {
     py_throw("TypeError", "stack_effect expected one or two positional arguments");
   }
   int op, operand = 0;
-  READ_INTEGER(op, zx_get(args, 0), zx_null(), 1);
+  READ_OPCODE(op, zx_get(args, 0));
   /* Constant effects still require index conversion and C long range checks.
    * Only operand formulas need the narrowed low word. */
   int real = op >= 0 && op < (int)(sizeof opcode_effects / sizeof *opcode_effects);
   int entry = real ? opcode_effects[op] : OPCODE_UNAVAILABLE;
   Value arg = n > 1 ? zx_get(args, 1) : zx_null();
-  if (!py_absent(arg)) {
-    READ_INTEGER(operand, arg, operand_limits, entry == OPCODE_FORMULA);
+  double x = zxv_is_number(arg) ? zxv_as_number(arg) : NAN;
+  if (x >= -0x1p63 && x < 0x1p63 && floor(x) == x && (x != 0 || !signbit(x))) {
+    if (entry == OPCODE_FORMULA) {
+      operand = x >= -2147483648.0 && x <= 2147483647.0
+                    ? (int)x
+                    : (int)opcode_signed32((long long)x);
+    }
+  } else if (!py_absent(arg)) {
+    operand = convert_integer(arg, operand_limits, entry == OPCODE_FORMULA);
   }
   int branch = -1;
   if (zx_equal(jump, zx_bool(1))) {
