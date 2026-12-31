@@ -36,6 +36,25 @@ from types import GenericAlias
 
 Match = _namedtuple('Match', 'a b size')
 
+def _full_span(a, i, ahi, b, blo, bhi):
+    # No earlier row matched. A block covering the shorter remaining span
+    # is therefore optimal. find() selects the earliest start among ties.
+    if type(a) is not type(b) or (type(a) is not str and type(a) is not bytes):
+        return None
+    if type(ahi) is not int or type(blo) is not int or type(bhi) is not int:
+        return None
+    if i < 0 or ahi > len(a) or blo < 0 or bhi > len(b):
+        return None
+    if ahi - i <= bhi - blo:
+        start = b.find(a[i:ahi], blo, bhi)
+        if start >= 0:
+            return Match(i, start, ahi - i)
+    else:
+        start = a.find(b[blo:bhi], i, ahi)
+        if start >= 0:
+            return Match(start, blo, bhi - blo)
+    return None
+
 def _calculate_ratio(matches, length):
     if length:
         return 2.0 * matches / length
@@ -376,7 +395,8 @@ class SequenceMatcher:
             # b2j has no junk keys, the loop is skipped if a[i] is junk
             j2lenget = j2len.get
             newj2len = {}
-            for j in b2j.get(a[i], nothing):
+            positions = b2j.get(a[i], nothing)
+            for j in positions:
                 # a[i] matches b[j]
                 if j < blo:
                     continue
@@ -384,6 +404,13 @@ class SequenceMatcher:
                     break
                 k = newj2len[j] = j2lenget(j-1, 0) + 1
                 if k > bestsize:
+                    # Try once on dense rows, where repeated keys cost the
+                    # most. Junk and popular keys cannot seed a match.
+                    if (not bestsize and len(positions) >= 16 and
+                            not self.bjunk and not self.bpopular):
+                        full = _full_span(a, i, ahi, b, blo, bhi)
+                        if full is not None:
+                            return full
                     besti, bestj, bestsize = i-k+1, j-k+1, k
             j2len = newj2len
 
