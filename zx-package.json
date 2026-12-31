@@ -138,6 +138,7 @@
       "os_arguments.h",
       "os_descriptors.h",
       "os_linux.h",
+      "os_spawn.h",
       "os_resource.h",
       "os_terminal.h",
       "os_timer.h",
