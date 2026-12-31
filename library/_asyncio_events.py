@@ -24,13 +24,12 @@ import sys
 import warnings
 
 
-_running = None
 _policy = None
 
 
 def get_running_loop():
-    if _running is not None:
-        return _running
+    if Future._running_loop is not None:
+        return Future._running_loop
     return _task_loop()
 
 
@@ -54,13 +53,13 @@ def all_tasks(loop=None):
 
 
 def create_task(coro, *, name=None, context=None):
-    if _running is None:
+    if Future._running_loop is None:
         return _create(coro, name=name, context=context)
-    return _running.create_task(coro, name=name, context=context)
+    return Future._running_loop.create_task(coro, name=name, context=context)
 
 
 def ensure_future(coro_or_future, *, loop=None):
-    owner = _running if loop is None else loop
+    owner = Future._running_loop if loop is None else loop
     if isinstance(owner, BaseEventLoop) and iscoroutine(coro_or_future):
         return owner.create_task(coro_or_future)
     return _ensure(coro_or_future, loop=loop)
@@ -381,7 +380,7 @@ class BaseEventLoop(AbstractEventLoop):
                                         + repr(sock) + ' and file ' + repr(file) + ' combination')
 
     def is_running(self):
-        return _running is self
+        return Future._running_loop is self
 
     def is_closed(self):
         return self._closed
@@ -541,16 +540,15 @@ class BaseEventLoop(AbstractEventLoop):
         return future.result()
 
     def run_forever(self):
-        global _running
         self._check_running()
-        _running = self
+        Future._running_loop = self
         try:
             while True:
                 self._run_once()
                 if self._stopping:
                     break
         finally:
-            _running = None
+            Future._running_loop = None
             self._stopping = False
 
 
@@ -920,21 +918,7 @@ def set_event_loop(loop):
     get_event_loop_policy().set_event_loop(loop)
 
 
-def _schedule_sleep(delay, result):
-    if _running is None:
-        return None
-    waiting = _running.create_future()
-
-    def wake():
-        if not waiting.done():
-            waiting.set_result(result)
-
-    timer = _running.call_later(delay, wake)
-    return [waiting, timer.cancel]
-
-
 Future._get_loop = get_event_loop
-Future._schedule_sleep = _schedule_sleep
 Future._task_type = Task
 
 

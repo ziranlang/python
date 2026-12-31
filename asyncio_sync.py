@@ -39,8 +39,8 @@ def _queue_done(callback, registration):
 
 class Future:
     # The policy module installs its accessor when explicit loops are linked.
+    _running_loop = None
     _get_loop = None
-    _schedule_sleep = None
     _task_type = None
 
     def _start_task(self, loop, coro, name, context):
@@ -64,9 +64,32 @@ class Future:
         return self.result()
 
 
+def _new_waiter():
+    loop = Future._running_loop
+    if loop is not None:
+        return loop.create_future()
+    return create_future()
+
+
+def _schedule_timer(delay, callback):
+    loop = Future._running_loop
+    if loop is not None:
+        return loop.call_later(delay, callback)
+    return call_later(delay, callback)
+
+
 def _explicit_sleep(delay, result):
-    if Future._schedule_sleep is not None:
-        return Future._schedule_sleep(delay, result)
+    loop = Future._running_loop
+    if loop is None:
+        return None
+    waiting = loop.create_future()
+
+    def wake():
+        if not waiting.done():
+            waiting.set_result(result)
+
+    timer = loop.call_later(delay, wake)
+    return [waiting, timer.cancel]
 
 
 class Handle:
@@ -207,7 +230,7 @@ class Lock:
 
     async def acquire(self):
         if self._locked or not all(waiter.cancelled() for waiter in self._waiters):
-            waiter = create_future()
+            waiter = _new_waiter()
             self._waiters.append(waiter)
             try:
                 try:
@@ -259,7 +282,7 @@ class Event:
 
     async def wait(self):
         if not self._set:
-            waiter = create_future()
+            waiter = _new_waiter()
             self._waiters.append(waiter)
             try:
                 await waiter
@@ -282,7 +305,7 @@ class Semaphore:
         if not self.locked():
             self._value -= 1
             return True
-        waiter = create_future()
+        waiter = _new_waiter()
         self._waiters.append(waiter)
         try:
             await waiter
@@ -345,7 +368,7 @@ class Condition:
     async def wait(self):
         if not self.locked():
             raise RuntimeError("cannot wait on un-acquired lock")
-        waiter = create_future()
+        waiter = _new_waiter()
         self.release()
         self._waiters.append(waiter)
         try:
@@ -545,7 +568,7 @@ class StreamReader:
             raise RuntimeError(f"{method}() called while another coroutine is already waiting for incoming data")
         # A fixed-size read may need more bytes than the pause threshold.
         self._resume()
-        self._waiter = create_future() if self._loop is None else self._loop.create_future()
+        self._waiter = _new_waiter() if self._loop is None else self._loop.create_future()
         try:
             await self._waiter
         finally:
@@ -1050,7 +1073,7 @@ class StreamReaderProtocol(Protocol):
         self._lost = False
         self._paused = False
         self._draining = []
-        self._closed = create_future() if loop is None else loop.create_future()
+        self._closed = _new_waiter() if loop is None else loop.create_future()
         self._task = None
 
     def _replace_transport(self, transport):
@@ -1105,7 +1128,7 @@ class StreamReaderProtocol(Protocol):
         if self._lost:
             raise ConnectionResetError('Connection lost')
         if self._paused:
-            waiter = create_future() if self._loop is None else self._loop.create_future()
+            waiter = _new_waiter() if self._loop is None else self._loop.create_future()
             self._draining.append(waiter)
             try:
                 await waiter
@@ -1195,7 +1218,7 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
     if any(iscoroutine(task) for task in tasks):
         raise TypeError("Passing coroutines is forbidden, use tasks explicitly.")
     assert tasks, "Set of Futures is empty."
-    ready = create_future()
+    ready = _new_waiter()
     pending = tasks.copy()
 
     def wake():
@@ -1209,7 +1232,7 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
         elif return_when == FIRST_EXCEPTION and not task.cancelled() and task.exception() is not None:
             wake()
 
-    timer = None if timeout is None else call_later(timeout, wake)
+    timer = None if timeout is None else _schedule_timer(timeout, wake)
     try:
         for task in tasks:
             task.add_done_callback(finished)
@@ -1260,7 +1283,7 @@ class _Completions:
         for task in self._remaining:
             task.add_done_callback(self._callback)
         if self._count and timeout is not None:
-            self._timer = call_later(timeout, self._expire)
+            self._timer = _schedule_timer(timeout, self._expire)
 
     def _complete(self, task):
         if task in self._remaining:
@@ -1345,7 +1368,7 @@ class Queue:
     # Waits for a place or an item. Somebody who is cancelled after being woken
     # passes the turn on.
     async def _wait(self, waiters, blocked):
-        waiter = create_future()
+        waiter = _new_waiter()
         waiters.append(waiter)
         try:
             await waiter
@@ -1457,7 +1480,7 @@ class Timeout:
         if self._timer is not None:
             self._timer.cancel()
         self._timer = (
-            None if when is None else call_later(when - monotonic(), self._expire)
+            None if when is None else _schedule_timer(when - monotonic(), self._expire)
         )
 
     def _expire(self):
@@ -1509,7 +1532,7 @@ async def wait_for(fut, timeout):
     if not hasattr(fut, "add_done_callback"):
         fut = create_task(fut)
     if not fut.done():
-        ended = create_future()
+        ended = _new_waiter()
         fut.add_done_callback(lambda _: ended.done() or ended.set_result(None))
         fut.cancel()
         await ended
@@ -1610,7 +1633,7 @@ class TaskGroup:
         # The parent task can be cancelled several times while it waits.
         while self._tasks:
             if self._ended is None:
-                self._ended = create_future()
+                self._ended = _new_waiter()
             try:
                 await self._ended
             except CancelledError as request:
