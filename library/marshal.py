@@ -83,7 +83,7 @@ def _write(writer, obj):
 def _write_sequence(writer, items):
     index = 0
     while index < len(items):
-        index = writer.words(items, index)
+        index = writer.write_items(items, index)
         if index < len(items):
             _write(writer, items[index])
             index += 1

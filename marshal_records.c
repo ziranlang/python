@@ -63,16 +63,28 @@ static Value start_record(Value state, Value args) {
   return zx(flag);
 }
 
-/* Stop at the first non-word. Its children may reserve additional reference
- * slots before the next word is written. Emit directly into the same byte
- * array used by the recursive writer, without a sizing pass or a copy. */
-static Value write_words(Value state, Value args) {
+/* Singletons never reserve reference slots. Stop before other objects so
+ * the recursive writer can reserve their slots and visit their children. */
+static Value write_items(Value state, Value args) {
   Value refs = zx_get(state, 0), out = zx_get(state, 1), items = zx_get(args, 0);
   double pos = zx_number(zx_get(args, 1)), length = zx_length(items);
   int tracked = !py_absent(refs);
   while (pos < length) {
     Value item = zx_get(items, pos);
-    if (!zxv_is_number(item) || py_is_float(item) || zx_number(item) < -2147483648.0 ||
+    if (!zxv_is_number(item)) {
+      if (zxv_same(item, zx_null())) {
+        zxv_append(out, zx('N'));
+      } else if (zxv_same(item, zx_bool(1))) {
+        zxv_append(out, zx('T'));
+      } else if (zxv_same(item, zx_bool(0))) {
+        zxv_append(out, zx('F'));
+      } else {
+        break;
+      }
+      pos++;
+      continue;
+    }
+    if (py_is_float(item) || zx_number(item) < -2147483648.0 ||
         zx_number(item) > 2147483647.0) {
       break;
     }
@@ -175,7 +187,8 @@ static Value writer(Value unused, Value args) {
   Value active = tracked ? zx_null() : zxv_new_set(zx_array());
   Value state = zx_list(refs, data, version);
   return zx_props("format", version, "data", data, "active", active, "start",
-                  zxv_bind(start_record, state), "words", zxv_bind(write_words, state));
+                  zxv_bind(start_record, state), "write_items",
+                  zxv_bind(write_items, state));
 }
 
 static Value finish(Value unused, Value args) {
