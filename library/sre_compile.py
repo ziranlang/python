@@ -272,91 +272,94 @@ def _compile_charset(charset, flags, code):
             raise PatternError(f"internal: unsupported set operator {op!r}")
     emit(FAILURE)
 
+def _charset_page(pages, page):
+    block = pages.get(page)
+    if block is None:
+        block = pages[page] = bytearray(256)
+    return block
+
+
+def _charset_runs(pages, order):
+    # The literal/range form is available for at most two contiguous runs.
+    # A run can straddle page boundaries, including the end of Latin-1.
+    runs = []
+    for page in order:
+        block = pages[page]
+        base = page * 256
+        end = 0
+        while end < 256:
+            start = block.find(1, end)
+            if start < 0:
+                break
+            end = block.find(0, start)
+            if end < 0:
+                end = 256
+            if runs and runs[-1][1] == base + start:
+                runs[-1] = (runs[-1][0], base + end)
+            elif len(runs) == 2:
+                return None
+            else:
+                runs.append((base + start, base + end))
+    return runs
+
+
 def _optimize_charset(charset, iscased=None, fixup=None, fixes=None):
-    # internal: optimize character set
+    # Keep Latin-1 directly accessible and allocate higher BMP pages on demand.
     out = []
     tail = []
-    charmap = bytearray(256)
+    latin = bytearray(256)
+    pages = {0: latin}
     hascased = False
+    wide = False
     for op, av in charset:
-        while True:
-            try:
-                if op is LITERAL:
-                    if fixup: # IGNORECASE and not LOCALE
-                        av = fixup(av)
-                        charmap[av] = 1
-                        if fixes and av in fixes:
-                            for k in fixes[av]:
-                                charmap[k] = 1
-                        if not hascased and iscased(av):
-                            hascased = True
-                    else:
-                        charmap[av] = 1
-                elif op is RANGE:
-                    r = range(av[0], av[1]+1)
-                    if fixup: # IGNORECASE and not LOCALE
-                        if fixes:
-                            for i in map(fixup, r):
-                                charmap[i] = 1
-                                if i in fixes:
-                                    for k in fixes[i]:
-                                        charmap[k] = 1
-                        else:
-                            for i in map(fixup, r):
-                                charmap[i] = 1
-                        if not hascased:
-                            hascased = any(map(iscased, r))
-                    else:
-                        for i in r:
-                            charmap[i] = 1
-                elif op is NEGATE:
-                    out.append((op, av))
+        if op is NEGATE:
+            out.append((op, av))
+            continue
+        if op is LITERAL:
+            if fixup:
+                av = fixup(av)
+                if not hascased and iscased(av):
+                    hascased = True
+            if av < 0x10000:
+                if av < 256:
+                    latin[av] = 1
                 else:
-                    tail.append((op, av))
-            except IndexError:
-                if len(charmap) == 256:
-                    # character set contains non-UCS1 character codes
-                    charmap += b'\0' * 0xff00
-                    continue
-                # Character set contains non-BMP character codes.
-                # For range, all BMP characters in the range are already
-                # proceeded.
-                if fixup: # IGNORECASE and not LOCALE
-                    # For now, IN_UNI_IGNORE+LITERAL and
-                    # IN_UNI_IGNORE+RANGE_UNI_IGNORE work for all non-BMP
-                    # characters, because two characters (at least one of
-                    # which is not in the BMP) match case-insensitively
-                    # if and only if:
-                    # 1) c1.lower() == c2.lower()
-                    # 2) c1.lower() == c2 or c1.lower().upper() == c2
-                    # Also, both c.lower() and c.lower().upper() are single
-                    # characters for every non-BMP character.
-                    if op is RANGE:
-                        if fixes: # not ASCII
-                            op = RANGE_UNI_IGNORE
-                        hascased = True
+                    _charset_page(pages, av >> 8)[av & 255] = 1
+                if fixes and av in fixes:
+                    for k in fixes[av]:
+                        _charset_page(pages, k >> 8)[k & 255] = 1
+                continue
+            wide = True
+        elif op is RANGE:
+            lo, hi = av
+            stop = min(hi + 1, 0x10000)
+            if fixup:
+                for i in map(fixup, range(lo, stop)):
+                    if i < 256:
+                        latin[i] = 1
                     else:
-                        assert op is LITERAL
-                        if not hascased and iscased(av):
-                            hascased = True
-                tail.append((op, av))
-            break
+                        _charset_page(pages, i >> 8)[i & 255] = 1
+                    if fixes and i in fixes:
+                        for k in fixes[i]:
+                            _charset_page(pages, k >> 8)[k & 255] = 1
+                if not hascased:
+                    hascased = hi >= 0x10000 or any(map(iscased, range(lo, stop)))
+            else:
+                while lo < stop:
+                    block = _charset_page(pages, lo >> 8)
+                    start = lo & 255
+                    count = min(stop - lo, 256 - start)
+                    block[start:start + count] = b'\x01' * count
+                    lo += count
+            if hi < 0x10000:
+                continue
+            wide = True
+            if fixup and fixes:
+                op = RANGE_UNI_IGNORE
+        tail.append((op, av))
 
-    # compress character map
-    runs = []
-    q = 0
-    while True:
-        p = charmap.find(1, q)
-        if p < 0:
-            break
-        if len(runs) >= 2:
-            runs = None
-            break
-        q = charmap.find(0, p)
-        if q < 0:
-            runs.append((p, len(charmap)))
-            break
-        runs.append((p, q))
+    order = [0] if len(pages) == 1 else sorted(pages)
+    runs = _charset_runs(pages, order)
     if runs is not None:
         # use literal/range
         for p, q in runs:
@@ -372,57 +375,34 @@ def _optimize_charset(charset, iscased=None, fixup=None, fixes=None):
         return charset, hascased
 
     # use bitmap
-    if len(charmap) == 256:
-        data = _mk_bitmap(charmap)
+    if not wide and len(pages) == 1:
+        data = _mk_bitmap(latin)
         out.append((CHARSET, data))
         out += tail
         return out, hascased
 
-    # To represent a big charset, first a bitmap of all characters in the
-    # set is constructed. Then, this bitmap is sliced into chunks of 256
-    # characters, duplicate chunks are eliminated, and each chunk is
-    # given a number. In the compiled expression, the charset is
-    # represented by a 32-bit word sequence, consisting of one word for
-    # the number of different chunks, a sequence of 256 bytes (64 words)
-    # of chunk numbers indexed by their original chunk position, and a
-    # sequence of 256-bit chunks (8 words each).
-
-    # Compression is normally good: in a typical charset, large ranges of
-    # Unicode will be either completely excluded (e.g. if only cyrillic
-    # letters are to be matched), or completely included (e.g. if large
-    # subranges of Kanji match). These ranges will be represented by
-    # chunks of all one-bits or all zero-bits.
-
-    # Matching can be also done efficiently: the more significant byte of
-    # the Unicode character is an index into the chunk number, and the
-    # less significant byte is a bit index in the chunk (just like the
-    # CHARSET matching).
-
-    charmap = bytes(charmap) # should be hashable
+    # BIGCHARSET assigns block numbers in first-use order, including the
+    # empty block. Represent each gap with one slice of the index table.
     comps = {}
     mapping = bytearray(256)
-    block = 0
     data = bytearray()
     page = 0
-    while page < 256:
-        # Skip whole empty pages in one search. Assign the empty block at
-        # its first occurrence so the emitted block numbers stay unchanged.
-        offset = page * 256
-        next_bit = charmap.find(1, offset)
-        end = 256 if next_bit < 0 else next_bit // 256
-        if end == page:
-            end += 1
-        chunk = charmap[offset:offset + 256]
-        index = comps.get(chunk)
-        if index is None:
-            index = comps[chunk] = block
-            block += 1
+    empty = bytes(256)
+    for occupied in order + [256]:
+        if page < occupied:
+            if empty not in comps:
+                comps[empty] = len(comps)
+                data += empty
+            mapping[page:occupied] = bytes([comps[empty]]) * (occupied - page)
+        if occupied == 256:
+            break
+        chunk = bytes(pages[occupied])
+        if chunk not in comps:
+            comps[chunk] = len(comps)
             data += chunk
-        if end == page + 1:
-            mapping[page] = index
-        else:
-            mapping[page:end] = bytes([index]) * (end - page)
-        page = end
+        mapping[occupied] = comps[chunk]
+        page = occupied + 1
+    block = len(comps)
     data = _mk_bitmap(data)
     data[0:0] = [block] + _bytes_to_codes(mapping)
     out.append((BIGCHARSET, data))
@@ -627,8 +607,17 @@ def _code(p, flags):
     # compile info block
     _compile_info(code, p, flags)
 
-    # compile the pattern
-    _compile(code, p.data, flags)
+    # An initial IN with unchanged case rules emits exactly the charset
+    # program already stored after INFO, size, mask, min and max width.
+    # Reuse those words only for a direct set, never a branch or subgroup.
+    pattern = p.data
+    if (code[2] == SRE_INFO_CHARSET and pattern[0][0] is IN
+            and not flags & SRE_FLAG_IGNORECASE):
+        words = code[5:]
+        code.extend([IN, len(words) + 1])
+        code.extend(words)
+        pattern = pattern[1:]
+    _compile(code, pattern, flags)
 
     code.append(SUCCESS)
 
