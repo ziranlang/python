@@ -58,15 +58,9 @@ def _write(writer, obj):
     if obj is Ellipsis:
         writer.data.append(ord('.'))
         return
-    if writer.format >= 3:
-        slot = writer.reference(obj)
-        if slot >= 0:
-            writer.data.append(ord('r'))
-            _write_int(writer, slot)
-            return
-        flag = 128
-    else:
-        flag = 0
+    flag = writer.start(obj)
+    if flag < 0:
+        return
     # Integer records have no children, so older formats need no cycle guard.
     kind = type(obj)
     if kind is int:
@@ -107,19 +101,11 @@ def _write_payload(writer, obj, kind, flag):
         _write_float(writer, obj.real)
         _write_float(writer, obj.imag)
     elif kind is str:
-        if writer.format >= 4 and obj.isascii():
-            if len(obj) < 256:
-                out.append(ord('z') | flag)
-                out.append(len(obj))
-            else:
-                out.append(ord('a') | flag)
-                _write_int(writer, len(obj))
-            out.extend(obj.encode('ascii'))
-        else:
-            raw = obj.encode('utf-8', 'surrogatepass')
-            out.append(ord('u') | flag)
-            _write_int(writer, len(raw))
-            out.extend(raw)
+        # ASCII records were completed before dispatch.
+        raw = obj.encode('utf-8', 'surrogatepass')
+        out.append(ord('u') | flag)
+        _write_int(writer, len(raw))
+        out.extend(raw)
     elif kind is bytes:
         out.append(ord('s') | flag)
         _write_int(writer, len(obj))

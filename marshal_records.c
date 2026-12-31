@@ -14,8 +14,53 @@ static int remember(Value refs, Value item) {
   return -1;
 }
 
-static Value reference(Value refs, Value args) {
-  return zx(remember(refs, zx_get(args, 0)));
+static void append_int(Value out, uint32_t bits) {
+  zxv_append(out, zx(bits & 255));
+  zxv_append(out, zx((bits >> 8) & 255));
+  zxv_append(out, zx((bits >> 16) & 255));
+  zxv_append(out, zx((bits >> 24) & 255));
+}
+
+/* Reserve a slot before descending into a container. Return -1 for a complete
+ * record, otherwise the flag to combine with the recursive writer's tag. */
+static Value start_record(Value state, Value args) {
+  Value refs = zx_get(state, 0), out = zx_get(state, 1), item = zx_get(args, 0);
+  int flag = py_absent(refs) ? 0 : 128;
+  if (flag) {
+    int index = remember(refs, item);
+    if (index >= 0) {
+      zxv_append(out, zx('r'));
+      append_int(out, (uint32_t)index);
+      return zx(-1);
+    }
+  }
+  if (zxv_is_number(item) && !py_is_float(item) && zx_number(item) >= -2147483648.0 &&
+      zx_number(item) <= 2147483647.0) {
+    zxv_append(out, zx('i' | flag));
+    append_int(out, (uint32_t)(int32_t)zx_number(item));
+    return zx(-1);
+  }
+  if (zxv_is_string(item)) {
+    double length = zx_length(item);
+    for (double i = 0; i < length; i++) {
+      if (zxv_char_code(item, i) > 127) {
+        return zx(flag);
+      }
+    }
+    int ascii = zx_number(zx_get(state, 2)) >= 4;
+    if (ascii && length < 256) {
+      zxv_append(out, zx('z' | flag));
+      zxv_append(out, zx(length));
+    } else {
+      zxv_append(out, zx((ascii ? 'a' : 'u') | flag));
+      append_int(out, (uint32_t)length);
+    }
+    for (double i = 0; i < length; i++) {
+      zxv_append(out, zx(zxv_char_code(item, i)));
+    }
+    return zx(-1);
+  }
+  return zx(flag);
 }
 
 /* Stop at the first non-word. Its children may reserve additional reference
@@ -49,9 +94,9 @@ static Value writer(Value unused, Value args) {
   int tracked = zx_number(version) >= 3;
   Value refs = tracked ? zxv_new_map(zx_array()) : zx_null();
   Value active = tracked ? zx_null() : zxv_new_set(zx_array());
-  return zx_props("format", version, "data", data, "active", active, "reference",
-                  zxv_bind(reference, refs), "words",
-                  zxv_bind(write_words, zx_list(refs, data)));
+  Value state = zx_list(refs, data, version);
+  return zx_props("format", version, "data", data, "active", active, "start",
+                  zxv_bind(start_record, state), "words", zxv_bind(write_words, state));
 }
 
 static Value finish(Value unused, Value args) {
