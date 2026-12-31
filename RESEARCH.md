@@ -792,7 +792,9 @@ loop and removes it on interruption. Blocking synchronization operations and
 queues use that loop’s future factory, as in CPython `locks.py` and `queues.py`.
 `wait` schedules both completion and timeout on the same loop. Explicit
 `gather` adapts CPython 3.13.5 `Lib/asyncio/tasks.py` to the existing Future
-adapter. Each unique input contributes one completion and each occurrence
+adapter. It shares awaitable conversion and loop ownership checks with
+`ensure_future`, `shield` and `as_completed`. If scheduling a coroutine on a
+closed loop fails, `ensure_future` closes it. Each unique input contributes one completion and each occurrence
 contributes a result. Already completed children are processed immediately.
 A cancellation request goes to unfinished children before the aggregate
 settles. Implicit tasks keep the existing C99 gather implementation. The running

@@ -43,6 +43,23 @@ class Future:
     _get_loop = None
     _task_type = None
 
+    @staticmethod
+    def _ensure_on_loop(loop, value):
+        if isfuture(value):
+            if value.get_loop() is not loop:
+                raise ValueError('The future belongs to a different loop than '
+                                 'the one specified as the loop argument')
+            return value
+        if iscoroutine(value):
+            try:
+                return loop.create_task(value)
+            except RuntimeError:
+                value.close()
+                raise
+        if hasattr(value, '__await__'):
+            return loop.create_task(_wrap_awaitable(value))
+        raise TypeError('An asyncio.Future, a coroutine or an awaitable is required')
+
     def _start_task(self, loop, coro, name, context):
         init_future(self, loop, _queue_done, coro, name, context)
 
@@ -80,8 +97,8 @@ def _spawn(coro, *, name=None, context=None):
 
 def _ensure_task(awaitable):
     loop = Future._running_loop
-    if loop is not None and iscoroutine(awaitable):
-        return loop.create_task(awaitable)
+    if loop is not None:
+        return Future._ensure_on_loop(loop, awaitable)
     return ensure_future(awaitable)
 
 
@@ -1351,18 +1368,7 @@ def gather(*args, return_exceptions=False):
     children = []
     for arg in args:
         if arg not in unique:
-            if isfuture(arg):
-                if arg.get_loop() is not loop:
-                    raise ValueError('The future belongs to a different loop than '
-                                     'the one specified as the loop argument')
-                child = arg
-            elif iscoroutine(arg):
-                child = loop.create_task(arg)
-            elif hasattr(arg, '__await__'):
-                child = loop.create_task(_wrap_awaitable(arg))
-            else:
-                raise TypeError('An asyncio.Future, a coroutine or an awaitable is required')
-            unique[arg] = child
+            unique[arg] = Future._ensure_on_loop(loop, arg)
         children.append(unique[arg])
     outer = _GatheringFuture(loop, children, len(unique), return_exceptions)
     for child in unique.values():

@@ -60,9 +60,14 @@ def create_task(coro, *, name=None, context=None):
 
 
 def ensure_future(coro_or_future, *, loop=None):
-    owner = Future._running_loop if loop is None else loop
-    if isinstance(owner, BaseEventLoop) and iscoroutine(coro_or_future):
-        return owner.create_task(coro_or_future)
+    if loop is None:
+        if isfuture(coro_or_future):
+            return coro_or_future
+        if not iscoroutine(coro_or_future) and not hasattr(coro_or_future, '__await__'):
+            raise TypeError('An asyncio.Future, a coroutine or an awaitable is required')
+        loop = get_event_loop()
+    if isinstance(loop, BaseEventLoop):
+        return Future._ensure_on_loop(loop, coro_or_future)
     return _ensure(coro_or_future, loop=loop)
 
 
