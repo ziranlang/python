@@ -68,21 +68,22 @@ def _write(writer, obj):
     else:
         flag = 0
     # Integer records have no children, so older formats need no cycle guard.
-    if type(obj) is int:
+    kind = type(obj)
+    if kind is int:
         if -2147483648 <= obj <= 2147483647:
             writer.data.extend(_struct.pack('<Bi', ord('i') | flag, obj))
         else:
             writer.data.append(ord('l') | flag)
             _write_long(writer, obj)
-    elif flag:
-        _write_payload(writer, obj, flag)
+    elif flag or kind not in (dict, list, tuple):
+        _write_payload(writer, obj, kind, flag)
     else:
         key = id(obj)
         if key in writer.active:
             raise ValueError('object too deeply nested to marshal')
         writer.active.add(key)
         try:
-            _write_payload(writer, obj, 0)
+            _write_payload(writer, obj, kind, 0)
         finally:
             writer.active.remove(key)
 
@@ -90,17 +91,13 @@ def _write(writer, obj):
 def _write_sequence(writer, items):
     index = 0
     while index < len(items):
-        raw = writer.words(items, index)
-        if raw:
-            writer.data.extend(raw)
-            index += len(raw) // 5
-        else:
+        index = writer.words(items, index)
+        if index < len(items):
             _write(writer, items[index])
             index += 1
 
 
-def _write_payload(writer, obj, flag):
-    kind = type(obj)
+def _write_payload(writer, obj, kind, flag):
     out = writer.data
     if kind is float:
         out.append(ord('g' if writer.format >= 2 else 'f') | flag)
@@ -123,6 +120,10 @@ def _write_payload(writer, obj, flag):
             out.append(ord('u') | flag)
             _write_int(writer, len(raw))
             out.extend(raw)
+    elif kind is bytes:
+        out.append(ord('s') | flag)
+        _write_int(writer, len(obj))
+        out.extend(obj)
     elif kind is dict:
         out.append(ord('{') | flag)
         for name, value in obj.items():
@@ -160,9 +161,9 @@ def _write_payload(writer, obj, flag):
 
 def dumps(value, version=version, /, *, allow_code=True):
     version = _operator.index(version)
-    writer = _marshal_records.writer(version, bytearray(), set())
+    writer = _marshal_records.writer(version)
     _write(writer, value)
-    return bytes(writer.data)
+    return _marshal_records.finish(writer.data)
 
 
 def dump(value, file, version=version, /, *, allow_code=True):

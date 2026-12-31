@@ -19,43 +19,44 @@ static Value reference(Value refs, Value args) {
 }
 
 /* Stop at the first non-word. Its children may reserve additional reference
- * slots before the next word is written. Bound the temporary byte string. */
-static Value write_words(Value refs, Value args) {
-  Value items = zx_get(args, 0);
-  double start = zx_number(zx_get(args, 1));
-  size_t count = 0;
-  double length = zx_length(items);
-  while (count < 4096 && start + count < length) {
-    Value item = zx_get(items, start + count);
+ * slots before the next word is written. Emit directly into the same byte
+ * array used by the recursive writer, without a sizing pass or a copy. */
+static Value write_words(Value state, Value args) {
+  Value refs = zx_get(state, 0), out = zx_get(state, 1), items = zx_get(args, 0);
+  double pos = zx_number(zx_get(args, 1)), length = zx_length(items);
+  int tracked = !py_absent(refs);
+  while (pos < length) {
+    Value item = zx_get(items, pos);
     if (!zxv_is_number(item) || py_is_float(item) || zx_number(item) < -2147483648.0 ||
         zx_number(item) > 2147483647.0) {
       break;
     }
-    count++;
-  }
-  Value out = zxv_new_bytes(zx(count * 5));
-  int tracked = !py_absent(refs);
-  for (size_t i = 0; i < count; i++) {
-    Value item = zx_get(items, start + i);
     int index = tracked ? remember(refs, item) : -1;
     uint32_t bits = index >= 0 ? (uint32_t)index : (uint32_t)(int32_t)zx_number(item);
-    size_t at = i * 5;
-    zx_set(out, at, index >= 0 ? 'r' : tracked ? ('i' | 128) : 'i');
-    zx_set(out, at + 1, bits & 255);
-    zx_set(out, at + 2, (bits >> 8) & 255);
-    zx_set(out, at + 3, (bits >> 16) & 255);
-    zx_set(out, at + 4, (bits >> 24) & 255);
+    zxv_append(out, zx(index >= 0 ? 'r' : tracked ? ('i' | 128) : 'i'));
+    zxv_append(out, zx(bits & 255));
+    zxv_append(out, zx((bits >> 8) & 255));
+    zxv_append(out, zx((bits >> 16) & 255));
+    zxv_append(out, zx((bits >> 24) & 255));
+    pos++;
   }
-  return out;
+  return zx(pos);
 }
 
 static Value writer(Value unused, Value args) {
   (void)unused;
-  Value version = zx_get(args, 0);
-  Value refs = zx_number(version) >= 3 ? zxv_new_map(zx_array()) : zx_null();
-  return zx_props("format", version, "data", zx_get(args, 1), "active", zx_get(args, 2),
-                  "reference", zxv_bind(reference, refs), "words",
-                  zxv_bind(write_words, refs));
+  Value version = zx_get(args, 0), data = zx_array();
+  int tracked = zx_number(version) >= 3;
+  Value refs = tracked ? zxv_new_map(zx_array()) : zx_null();
+  Value active = tracked ? zx_null() : zxv_new_set(zx_array());
+  return zx_props("format", version, "data", data, "active", active, "reference",
+                  zxv_bind(reference, refs), "words",
+                  zxv_bind(write_words, zx_list(refs, data)));
+}
+
+static Value finish(Value unused, Value args) {
+  (void)unused;
+  return zxv_new_bytes(zx_get(args, 0));
 }
 
 /* Each operation owns its reference table and deferred tuple links. Keep
@@ -139,6 +140,7 @@ static Value read_words(Value unused, Value args) {
 
 static void zx_module_init(void) {
   zxv_export("reader", zxv_bind(reader, zx_undefined()));
+  zxv_export("finish", zxv_bind(finish, zx_undefined()));
   zxv_export("writer", zxv_bind(writer, zx_undefined()));
   zxv_export("take", zxv_bind(take, zx_undefined()));
   zxv_export("read_byte", zxv_bind(read_byte, zx_undefined()));
