@@ -283,6 +283,26 @@ class _Reader:
             self.refs[slot] = value
         return value
 
+    def _integer_prefix(self, n, values):
+        # Only loads() owns a seekable byte buffer. Never consume an extra
+        # record from a caller's stream or trust a declared length to allocate.
+        if not self.buffered:
+            return
+        while n >= 16:
+            count = min(n, 256)
+            pos = self.stream.tell()
+            data = self.stream.read(5 * count)
+            tags = data[::5]
+            tracked = tags == b'\xe9' * count
+            if len(data) != 5 * count or not (tracked or tags == b'i' * count):
+                self.stream.seek(pos)
+                return
+            integers = _struct.unpack('<' + 'xi' * count, data)
+            values.extend(integers)
+            if tracked:
+                self.refs.extend(integers)
+            n -= count
+
     def _payload(self, tag, slot):
         if tag == 'I':
             return _struct.unpack('<q', self._take(8))[0]
@@ -304,12 +324,18 @@ class _Reader:
             return _sys.intern(text) if tag in 'AZt' else text
         if tag in '()':
             n = self._byte() if tag == ')' else self._size('tuple')
-            return tuple(self.read('tuple') for i in range(n))
+            values = []
+            self._integer_prefix(n, values)
+            for i in range(len(values), n):
+                values.append(self.read('tuple'))
+            return tuple(values)
         if tag == '[':
             values = []
             if slot is not None:
                 self.refs[slot] = values
-            for i in range(self._size('list')):
+            n = self._size('list')
+            self._integer_prefix(n, values)
+            for i in range(len(values), n):
                 values.append(self.read('list', values, i))
             return values
         if tag == '{':
