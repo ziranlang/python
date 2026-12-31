@@ -604,8 +604,7 @@ static Value next(Value self, Value args) {
   if (zx_truth(zx_get(self, "done"))) {
     py_throw_values(zx("StopIteration"), zx(""));
   }
-  Value owner = zx_get(self, "owner");
-  Value table = py_absent(owner) ? zx_get(self, "table") : table_of(owner);
+  Value table = table_of(zx_get(self, "owner"));
   if (!zx_equal(zx_get(self, "size"), zx_get(table, "size"))) {
     py_throw_values(zx("RuntimeError"), zx("dictionary changed size during iteration"));
   }
@@ -619,12 +618,12 @@ static Value next(Value self, Value args) {
     if (!zx_truth(zx_get(entry, "live"))) {
       continue;
     }
-    if (!zx_truth(zx_get(self, "remaining"))) {
+    Value remaining = zx_get(self, "remaining");
+    if (!zx_truth(remaining)) {
       py_throw_values(zx("RuntimeError"),
                       zx("dictionary keys changed during iteration"));
     }
-    zx_set(self, "remaining", zx_number(zx_get(self, "remaining")) - 1);
-    zx_set(self, "last", zx_get(entry, "sequence"));
+    zx_set(self, "remaining", zx_number(remaining) - 1);
     Value kind = zx_get(self, "kind");
     if (zx_equal(kind, 0)) {
       return zx_get(entry, "key");
@@ -639,13 +638,13 @@ static Value next(Value self, Value args) {
   return zx_null();
 }
 
-static Value iterator(Value table, int kind, int reverse) {
-  Value order = zx_get(table, "order"), size = zx_get(table, "size");
-  Value it = zx_props("table", table, "order", order, "size", size, "remaining", size,
-                      "pos", zx(reverse ? zx_length(order) : 0), "reverse",
-                      zx_bool(reverse), "kind", zx(kind), "last",
-                      zx(reverse ? zx_number(zx_get(table, "sequence")) + 1 : 0),
-                      "done", zx_bool(0));
+/* Read the live table through its owner on each step. Keeping a second order
+ * array here would retain stale entries when the dictionary is rebuilt. */
+static Value iterator(Value owner, int kind, int reverse) {
+  Value table = table_of(owner), size = zx_get(table, "size");
+  Value it = zx_props("owner", owner, "size", size, "remaining", size, "pos",
+                      zx(reverse ? zx_length(zx_get(table, "order")) : 0), "reverse",
+                      zx_bool(reverse), "kind", zx(kind), "done", zx_bool(0));
   zx_set(it, "$iteratorName",
          reverse ? (kind == 0   ? zx("dict_reversekeyiterator")
                     : kind == 1 ? zx("dict_reversevalueiterator")
@@ -661,32 +660,22 @@ static Value iterator(Value table, int kind, int reverse) {
 
 static Value iterate(Value self, Value args) {
   positional(args, zx("iter"), 0, 0);
-  Value it = iterator(table_of(self), 0, 0);
-  zx_set(it, "owner", self);
-  return it;
+  return iterator(self, 0, 0);
 }
 
 static Value reversed(Value self, Value args) {
   positional(args, zx("reversed"), 0, 0);
-  Value it = iterator(table_of(self), 0, 1);
-  zx_set(it, "owner", self);
-  return it;
+  return iterator(self, 0, 1);
 }
 
 static Value view_iter(Value self, Value args) {
   (void)args;
-  Value owner = zx_get(self, "owner"),
-        it = iterator(table_of(owner), (int)zx_number(zx_get(self, "kind")), 0);
-  zx_set(it, "owner", owner);
-  return it;
+  return iterator(zx_get(self, "owner"), (int)zx_number(zx_get(self, "kind")), 0);
 }
 
 static Value view_reverse(Value self, Value args) {
   (void)args;
-  Value owner = zx_get(self, "owner"),
-        it = iterator(table_of(owner), (int)zx_number(zx_get(self, "kind")), 1);
-  zx_set(it, "owner", owner);
-  return it;
+  return iterator(zx_get(self, "owner"), (int)zx_number(zx_get(self, "kind")), 1);
 }
 
 static Value view_length(Value self, Value args) {
@@ -915,9 +904,7 @@ static Value native_next(Value self, Value args) {
 
 static Value entries(Value self, Value args) {
   (void)args;
-  Value it = iterator(table_of(self), 2, 0);
-  zx_set(it, "owner", self);
-  return it;
+  return iterator(self, 2, 0);
 }
 
 static Value wrap(Value table, Value type, Value repr_function, Value iterate_fn,
