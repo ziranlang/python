@@ -289,17 +289,24 @@ class _Reader:
         if not self.buffered:
             return
         while n >= 16:
-            count = min(n, 256)
             pos = self.stream.tell()
-            data = self.stream.read(5 * count)
-            tags = data[::5]
-            tracked = tags == b'\xe9' * count
-            if len(data) != 5 * count or not (tracked or tags == b'i' * count):
+            data = self.stream.read(5 * min(n, 256))
+            # Stop before a partial record or a different reference flag.
+            # The scalar decoder handles any following tag and EOF diagnostics.
+            tags = data[:len(data) // 5 * 5:5]
+            first = tags[:1]
+            count = 0
+            if first in (b'i', b'\xe9'):
+                count = len(tags) - len(tags.lstrip(first))
+            if count < 16:
                 self.stream.seek(pos)
                 return
+            if count * 5 != len(data):
+                self.stream.seek(pos + count * 5)
+                data = data[:count * 5]
             integers = _struct.unpack('<' + 'xi' * count, data)
             values.extend(integers)
-            if tracked:
+            if first == b'\xe9':
                 self.refs.extend(integers)
             n -= count
 
