@@ -48,18 +48,19 @@ class _Writer:
     def write(self, obj):
         if obj is None:
             self.data.append(ord('N'))
-        elif obj is True:
+            return
+        if obj is True:
             self.data.append(ord('T'))
-        elif obj is False:
+            return
+        if obj is False:
             self.data.append(ord('F'))
-        elif obj is StopIteration:
+            return
+        if obj is StopIteration:
             self.data.append(ord('S'))
-        elif obj is Ellipsis:
+            return
+        if obj is Ellipsis:
             self.data.append(ord('.'))
-        else:
-            self._record(obj)
-
-    def _record(self, obj):
+            return
         key = id(obj)
         if self.format >= 3:
             # Keep the original alive. In contrast to CPython, ZX has no
@@ -69,7 +70,18 @@ class _Writer:
                 self._int(self.refs[key][1])
                 return
             self.refs[key] = (obj, len(self.refs))
-            self._payload(obj, 128)
+            flag = 128
+        else:
+            flag = 0
+        # Integer records have no children, so older formats need no cycle guard.
+        if type(obj) is int:
+            if -2147483648 <= obj <= 2147483647:
+                self.data.extend(_struct.pack('<Bi', ord('i') | flag, obj))
+            else:
+                self.data.append(ord('l') | flag)
+                self._long(obj)
+        elif flag:
+            self._payload(obj, flag)
         else:
             if key in self.active:
                 raise ValueError('object too deeply nested to marshal')
@@ -82,14 +94,7 @@ class _Writer:
     def _payload(self, obj, flag):
         kind = type(obj)
         out = self.data
-        if kind is int:
-            if -2147483648 <= obj <= 2147483647:
-                out.append(ord('i') | flag)
-                self._int(obj)
-            else:
-                out.append(ord('l') | flag)
-                self._long(obj)
-        elif kind is float:
+        if kind is float:
             out.append(ord('g' if self.format >= 2 else 'f') | flag)
             self._float(obj)
         elif kind is complex:
