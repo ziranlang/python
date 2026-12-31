@@ -25,8 +25,10 @@ Every token is complete, so joining and repeating strings preserves boundaries
 without rescanning. Ordinary Unicode scalar text retains its UTF-16 encoding.
 
 `character` and `ordinal` implement the string cases of `chr` and `ord`.
-`characters` returns one encoded string per Python character, `scalarLength`
-counts them without allocation and `compare` orders their numeric values.
+`characters` returns one encoded string per Python character. `scalarAt` in
+`strings.c` walks from the start for nonnegative indices and from the end for
+negative indices, without allocating an array. `scalarLength` counts characters
+without allocation and `compare` orders their numeric values.
 The method inputs and results use this same representation in all frontends.
 Other frontends passing explicit surrogate code points must quote high units
 as above. The encoding is private to Python values, independent of ZX01.

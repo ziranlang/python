@@ -54,6 +54,50 @@ static zx_value characters(zx_value context, zx_value args) {
   return py_string_characters(text);
 }
 
+/* A low surrogate that ends a pair isn't the start of a code point, nor is the mark
+ * that py_string_character puts behind a high one. */
+static int boundary(zx_value text, long long at) {
+  if (at <= 0 || at >= (long long)zxv_length(text)) {
+    return 1;
+  }
+  unsigned c = (unsigned)zxv_char_code(text, (double)at);
+  if ((c < 0xdc00 || c > 0xdfff) && c != 0xffff) {
+    return 1;
+  }
+  c = (unsigned)zxv_char_code(text, (double)(at - 1));
+  return c < 0xd800 || c > 0xdbff;
+}
+
+/* Walk from the indexed end without building a character array. */
+static zx_value scalar_at(zx_value context, zx_value args) {
+  (void)context;
+  zx_value text = input_text(zxv_get(args, zxv_number(0)));
+  if (!zxv_is_string(text)) {
+    py_throw("TypeError", "scalarAt expects a string");
+  }
+  long long index = py_slice_integer(zxv_get(args, zxv_number(1)));
+  size_t length = (size_t)zxv_length(text), at = 0;
+  if (index < 0) {
+    at = length;
+    while (at && index < 0) {
+      at--;
+      if (!boundary(text, (long long)at)) {
+        at--;
+      }
+      index++;
+    }
+  } else {
+    while (at < length && index > 0) {
+      py_string_point(text, &at);
+      index--;
+    }
+  }
+  if (index || at == length) {
+    py_throw("IndexError", "string index out of range");
+  }
+  return py_string_character(py_string_point(text, &at));
+}
+
 static zx_value scalar_length(zx_value context, zx_value args) {
   (void)context;
   zx_value text = input_text(zxv_get(args, zxv_number(0)));
