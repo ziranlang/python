@@ -1382,13 +1382,24 @@ class _Stream(_ReadControl, _SocketTransport, Transport):
             raise RuntimeError('unable to write; sendfile is in progress')
         if self._closing or not data:
             return
-        view = memoryview(data).cast('B')
+        # Immutable bytes can go straight to the socket. Queue only what the
+        # socket could not accept, preserving earlier writes and byte offsets.
+        view = data if type(data) is bytes else memoryview(data).cast('B')
+        if not self._queue:
+            try:
+                sent = self._io.send(view)
+            except (BlockingIOError, InterruptedError):
+                sent = 0
+            except OSError as error:
+                self._discard(error)
+                return
+            if sent == len(view):
+                return
+            if sent:
+                view = view[sent:]
+            self._loop.add_writer(self._fd, self._flush)
         self._queue.append(view)
         self._size += len(view)
-        if len(self._queue) == 1:
-            self._flush()
-            if self._queue:
-                self._loop.add_writer(self._fd, self._flush)
         self._check_pressure()
 
     def writelines(self, list_of_data):
