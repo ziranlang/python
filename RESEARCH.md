@@ -796,7 +796,17 @@ the policy’s default loop. Tasks created inside `asyncio.run()`
 use the existing C99 scheduler. No other event library or host thread is
 required. Eager execution and executor threads remain unsupported.
 
-# Explicit weakref finalizers
+# Live weak references and explicit finalizers
+
+`library/_weakref.py` shares the Python adapter’s existing reference wrapper
+with `weakref` and `_weakrefset`. CPython 3.13.5 `Objects/weakrefobject.c`
+semantics were checked against the local interpreter for callback inspection,
+equality, argument handling and cached hashing. `library/_weakrefset.py`
+adapts `Lib/_weakrefset.py` under the [PSF license](LICENSE-CPython.txt),
+using the existing set implementation. It keeps references in the set so
+membership uses the target’s equality and hash. ZX has no weak collection
+notifications, so references retain their targets, entries cannot disappear
+during iteration, and reference counts and lists remain unsupported.
 
 `library/weakref.py` uses the existing Python reference adapter and keeps the
 callback and arguments on each handle. CPython 3.13.5 `Lib/weakref.py` under

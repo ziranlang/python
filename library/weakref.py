@@ -1,49 +1,6 @@
-"""Weak references: the collector here has no counter, so a reference answers
-as a plain wrapper and the bookkeeping calls give their honest minimum."""
-
-
-def _supports_ref(kind):
-    # Subclasses of variable-sized tuples, integers and bytes cannot add a
-    # weak reference slot. List and dict subclasses can add one normally.
-    if issubclass(kind, (int, tuple, bytes)):
-        return False
-    for base in kind.__mro__:
-        if base in (object, type(None), list, dict, str, bytearray, float,
-                    complex, range, slice, type(Ellipsis), type(NotImplemented)):
-            continue
-        slots = vars(base).get('__slots__')
-        if isinstance(slots, str):
-            slots = (slots,)
-        if slots is None or '__weakref__' in slots:
-            return True
-    return False
-
-
-class ref:
-    def __new__(cls, value, callback=None):
-        kind = type(value)
-        if not _supports_ref(kind):
-            raise TypeError("cannot create weak reference to '" + kind.__name__ + "' object")
-        self = object.__new__(cls)
-        self._weak_value = value
-        self._weak_callback = callback
-        return self
-
-    def __call__(self):
-        return self._weak_value
-
-
-class proxy:
-    def __new__(cls, value, callback=None):
-        return value
-
-
-def getweakrefcount(value):
-    return 0
-
-
-def getweakrefs(value):
-    return []
+"""Reference wrappers, mappings and explicit finalizers."""
+from _weakref import ReferenceType, getweakrefcount, getweakrefs, proxy, ref
+from _weakrefset import WeakSet
 
 
 class finalize:
