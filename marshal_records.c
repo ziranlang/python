@@ -88,6 +88,50 @@ static Value write_words(Value state, Value args) {
   return zx(pos);
 }
 
+/* Three base-32768 digits fit exactly in a numeric value. The Python
+ * adapter owns shifts of wider integers and passes only the low 45 bits. */
+static Value write_digits(Value unused, Value args) {
+  (void)unused;
+  Value out = zx_get(args, 0), part = zx_get(args, 1);
+  int left = (int)zx_number(zx_get(args, 2));
+  double bits = zxv_is_number(part) ? zx_number(part) : zx_number(zxv_digits(part, 10));
+  for (int i = 0; i < 3 && i < left; i++) {
+    double next = floor(bits / 32768);
+    unsigned digit = (unsigned)(bits - next * 32768);
+    zxv_append(out, zx(digit & 255));
+    zxv_append(out, zx(digit >> 8));
+    bits = next;
+  }
+  return zx_null();
+}
+
+/* Check each digit before fetching the next pair. An invalid digit takes
+ * precedence over truncation later in the same group. */
+static Value read_digits(Value unused, Value args) {
+  (void)unused;
+  Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
+  double at = zx_number(zx_get(cursor, 1)), length = zx_length(data);
+  int left = (int)zx_number(zx_get(args, 1));
+  double part = 0, weight = 1;
+  for (int i = 0; i < 3 && i < left; i++, at += 2) {
+    if (at + 2 > length) {
+      py_throw("EOFError", "marshal data too short");
+    }
+    unsigned digit = (unsigned)zx_number(zx_get(data, at)) +
+                     (unsigned)zx_number(zx_get(data, at + 1)) * 256;
+    if (digit >= 32768) {
+      py_throw("ValueError", "bad marshal data (digit out of range in long)");
+    }
+    if (!digit && i + 1 == left) {
+      py_throw("ValueError", "bad marshal data (unnormalized long data)");
+    }
+    part += digit * weight;
+    weight *= 32768;
+  }
+  zx_set(cursor, 1, at);
+  return zx(part);
+}
+
 static Value writer(Value unused, Value args) {
   (void)unused;
   Value version = zx_get(args, 0), data = zx_array();
@@ -184,6 +228,8 @@ static Value read_words(Value unused, Value args) {
 #undef WORD_AT
 
 static void zx_module_init(void) {
+  zxv_export("read_digits", zxv_bind(read_digits, zx_undefined()));
+  zxv_export("write_digits", zxv_bind(write_digits, zx_undefined()));
   zxv_export("reader", zxv_bind(reader, zx_undefined()));
   zxv_export("finish", zxv_bind(finish, zx_undefined()));
   zxv_export("writer", zxv_bind(writer, zx_undefined()));

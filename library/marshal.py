@@ -35,11 +35,9 @@ def _write_long(writer, value):
     n = abs(value)
     count = (n.bit_length() + 14) // 15
     _write_int(writer, -count if value < 0 else count)
-    for i in range(count):
-        digit = n & 32767
-        writer.data.append(digit & 255)
-        writer.data.append(digit >> 8)
-        n >>= 15
+    for i in range(0, count, 3):
+        _marshal_records.write_digits(writer.data, n & 0x1fffffffffff, count - i)
+        n >>= 45
 
 
 def _write(writer, obj):
@@ -217,12 +215,17 @@ def _read_long(reader):
     if count == -2147483648:
         _bad('long size out of range')
     n = 0
-    for i in range(abs(count)):
+    size = abs(count)
+    if reader.buffered:
+        for i in range(0, size, 3):
+            n |= _marshal_records.read_digits(reader.stream, size - i) << (15 * i)
+        return -n if count < 0 else n
+    for i in range(size):
         pair = _take(reader, 2)
         if pair[1] >= 128:
             _bad('digit out of range in long')
         digit = pair[0] + (pair[1] << 8)
-        if digit == 0 and i == abs(count) - 1:
+        if digit == 0 and i == size - 1:
             _bad('unnormalized long data')
         n |= digit << (15 * i)
     return -n if count < 0 else n
