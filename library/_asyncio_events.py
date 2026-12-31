@@ -187,7 +187,7 @@ class BaseEventLoop(AbstractEventLoop):
     def __init__(self):
         self._closed = False
         self._stopping = False
-        self._ready = []
+        self._ready = deque()
         self._scheduled = []
         self._sequence = 0
         self._debug = False
@@ -494,9 +494,10 @@ class BaseEventLoop(AbstractEventLoop):
         now = self.time()
         while self._scheduled and self._scheduled[0][0] <= now:
             self._ready.append(heappop(self._scheduled)[2])
-        batch = self._ready
-        self._ready = []
-        for handle in batch:
+        # Freeze the batch size, leaving pending handles ahead of new work
+        # if a callback interrupts the loop and the caller restarts it.
+        for _ in range(len(self._ready)):
+            handle = self._ready.popleft()
             if not handle.cancelled():
                 try:
                     handle._run()
