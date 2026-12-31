@@ -203,14 +203,16 @@ class _Reader:
         self.fixups = []
 
     def _take(self, n):
+        if self.buffered:
+            return _marshal_records.take(self.stream, n)
         raw = self.stream.read(n)
         if len(raw) != n:
-            if self.buffered:
-                raise EOFError('marshal data too short')
             raise EOFError('EOF read where not expected')
         return raw
 
     def _byte(self, tag=False):
+        if self.buffered:
+            return _marshal_records.read_byte(self.stream, tag)
         b = self.stream.read(1)
         if not b:
             if tag:
@@ -219,6 +221,8 @@ class _Reader:
         return b[0]
 
     def _int(self):
+        if self.buffered:
+            return _marshal_records.read_int(self.stream)
         return _struct.unpack('<i', self._take(4))[0]
 
     def _size(self, what):
@@ -292,12 +296,15 @@ class _Reader:
     def _integer_prefix(self, n, values):
         # Only look ahead in a plain in-memory buffer. Restore the cursor
         # before returning so a following record remains available to load().
+        if self.buffered:
+            _marshal_records.read_words(self.stream, values, self.refs, n)
+            return
         if not self.seekable:
             return
         while n >= 16:
             pos = self.stream.tell()
             data = self.stream.read(5 * min(n, 256))
-            count = _marshal_records.read_words(data, values, self.refs)
+            count = _marshal_records.read_words([data, 0], values, self.refs, n)
             if count * 5 != len(data):
                 self.stream.seek(pos + count * 5)
                 return
@@ -385,8 +392,7 @@ def _buffer(data):
 
 
 def loads(bytes, /, *, allow_code=True):
-    with _io.BytesIO(_buffer(bytes)) as stream:
-        return _Reader(stream, allow_code, True).finish()
+    return _Reader([_buffer(bytes), 0], allow_code, True).finish()
 
 
 def load(file, /, *, allow_code=True):

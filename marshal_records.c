@@ -56,34 +56,80 @@ static Value writer(Value unused, Value args) {
                   zxv_bind(write_words, refs));
 }
 
-/* Consume complete signed little-endian words only. A short record or any
- * other tag remains available to the scalar decoder at its original offset. */
+/* loads() owns a private [bytes, position] cursor. Unlike load(), it has no
+ * file hooks, and does not need a stream object or a copy of the input. */
+static Value take(Value unused, Value args) {
+  (void)unused;
+  Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
+  double start = zx_number(zx_get(cursor, 1)), end = start + zx_number(zx_get(args, 1));
+  if (end > zx_length(data)) {
+    py_throw("EOFError", "marshal data too short");
+  }
+  zx_set(cursor, 1, end);
+  return zx_method(data, "slice", start, end);
+}
+
+static Value read_byte(Value unused, Value args) {
+  (void)unused;
+  Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
+  double at = zx_number(zx_get(cursor, 1));
+  if (at >= zx_length(data)) {
+    py_throw("EOFError", zx_truth(zx_get(args, 1)) ? "EOF read where object expected"
+                                                   : "EOF read where not expected");
+  }
+  zx_set(cursor, 1, at + 1);
+  return zx_get(data, at);
+}
+
+/* Bias the high octet to decode signed values without wide intermediates.
+ * Expand this at both validated reads so a run needs no per-word call. */
+#define WORD_AT(data, offset)                                                          \
+  zx((((int)zx_number(zx_get(data, (offset) + 3)) ^ 128) - 128) * 16777216.0 +         \
+     zx_number(zx_get(data, (offset) + 2)) * 65536 +                                   \
+     zx_number(zx_get(data, (offset) + 1)) * 256 + zx_number(zx_get(data, (offset))))
+
+static Value read_int(Value unused, Value args) {
+  (void)unused;
+  Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
+  double at = zx_number(zx_get(cursor, 1));
+  if (at + 4 > zx_length(data)) {
+    py_throw("EOFError", "marshal data too short");
+  }
+  zx_set(cursor, 1, at + 4);
+  return WORD_AT(data, at);
+}
+
+/* Consume complete words only, up to the declared number of children. A
+ * partial record or any other tag remains for the recursive decoder. */
 static Value read_words(Value unused, Value args) {
   (void)unused;
-  Value data = zx_get(args, 0), values = zx_get(args, 1), refs = zx_get(args, 2);
-  size_t length = (size_t)zx_length(data), at = 0;
-  while (at + 5 <= length) {
+  Value cursor = zx_get(args, 0), data = zx_get(cursor, 0);
+  Value values = zx_get(args, 1), refs = zx_get(args, 2);
+  size_t length = (size_t)zx_length(data), start = (size_t)zx_number(zx_get(cursor, 1));
+  size_t limit = (size_t)zx_number(zx_get(args, 3)), at = start;
+  while (limit && at + 5 <= length) {
     int tag = (int)zx_number(zx_get(data, at));
     if ((tag & 127) != 'i') {
       break;
     }
-    double high = zx_number(zx_get(data, at + 4));
-    if (high >= 128) {
-      high -= 256;
-    }
-    Value item =
-        zx(high * 16777216 + zx_number(zx_get(data, at + 3)) * 65536 +
-           zx_number(zx_get(data, at + 2)) * 256 + zx_number(zx_get(data, at + 1)));
+    Value item = WORD_AT(data, at + 1);
     zxv_append(values, item);
     if (tag & 128) {
       zxv_append(refs, item);
     }
     at += 5;
+    limit--;
   }
-  return zx(at / 5);
+  zx_set(cursor, 1, at);
+  return zx((at - start) / 5);
 }
+
+#undef WORD_AT
 
 static void zx_module_init(void) {
   zxv_export("writer", zxv_bind(writer, zx_undefined()));
+  zxv_export("take", zxv_bind(take, zx_undefined()));
+  zxv_export("read_byte", zxv_bind(read_byte, zx_undefined()));
+  zxv_export("read_int", zxv_bind(read_int, zx_undefined()));
   zxv_export("read_words", zxv_bind(read_words, zx_undefined()));
 }
