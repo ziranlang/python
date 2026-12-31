@@ -8,7 +8,7 @@
 
 /* Clinic's opcode is a C int; oparg is a C long narrowed to int afterward.
  * Keep wide inputs out of an unchecked floating-to-integer conversion. */
-static int integer(Value value, Value operand_limits) {
+static int convert_integer(Value value, Value operand_limits) {
   if (!zxv_is_number(value)) {
     Value kind = zxv_typeof(value);
     if (!zx_equal(kind, "boolean") && !zx_equal(kind, "bigint")) {
@@ -63,6 +63,22 @@ static int integer(Value value, Value operand_limits) {
   return (int)opcode_signed32((long long)number);
 }
 
+/* Keep common integers in the callback. Validate before casting, including
+ * negative zero, which represents a float in the Python value model. */
+#define READ_INTEGER(out, input, limits)                                               \
+  do {                                                                                 \
+    Value raw = (input);                                                               \
+    if (zxv_is_number(raw)) {                                                          \
+      double x = zxv_as_number(raw);                                                   \
+      if (x >= -2147483648.0 && x <= 2147483647.0 && floor(x) == x &&                  \
+          (x != 0 || !signbit(x))) {                                                   \
+        (out) = (int)x;                                                                \
+        break;                                                                         \
+      }                                                                                \
+    }                                                                                  \
+    (out) = convert_integer(raw, limits);                                              \
+  } while (0)
+
 static Value classify(Value mask, Value args) {
   Value value = zx_get(args, 0);
   if (zxv_length(args) != 1 || !zxv_is_number(value)) {
@@ -75,14 +91,24 @@ static Value classify(Value mask, Value args) {
     }
     value = py_require_arg(args, n, 0, kw, "opcode");
   }
-  int op = integer(value, zx_null());
+  int op;
+  READ_INTEGER(op, value, zx_null());
   unsigned flags = op >= 0 && op < 268 ? opcode_flags[op] : 0;
   return zx_bool((flags & 128) && (flags & (unsigned)zx_number(mask)));
 }
 
 static Value effect(Value operand_limits, Value args) {
   Value kw;
-  size_t n = py_split_args(args, &kw);
+  size_t n = zxv_length(args);
+  /* With both positional slots filled, only a keyword record can occupy
+   * the third slot. Keep the usual split for omitted or padded arguments. */
+  Value last = n == 3 ? zx_get(args, 2) : zx_undefined();
+  if (n == 3 && !py_absent(last) && zx_equal(zxv_typeof(last), "object") &&
+      !py_absent(kw = zx_get(last, "$keywords"))) {
+    n = 2;
+  } else {
+    n = py_split_args(args, &kw);
+  }
   Value jump = zx_null();
   if (!py_absent(kw)) {
     Value keys = zxv_keys(kw);
@@ -96,9 +122,12 @@ static Value effect(Value operand_limits, Value args) {
   if (n < 1 || n > 2) {
     py_throw("TypeError", "stack_effect expected one or two positional arguments");
   }
-  int op = integer(zx_get(args, 0), zx_null());
+  int op, operand = 0;
+  READ_INTEGER(op, zx_get(args, 0), zx_null());
   Value arg = n > 1 ? zx_get(args, 1) : zx_null();
-  int operand = py_absent(arg) ? 0 : integer(arg, operand_limits);
+  if (!py_absent(arg)) {
+    READ_INTEGER(operand, arg, operand_limits);
+  }
   int branch = -1;
   if (!py_absent(jump)) {
     if (!zx_equal(zxv_typeof(jump), "boolean")) {
