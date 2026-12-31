@@ -34,7 +34,12 @@ static inline long long py_slice_integer(zx_value value) {
   return (long long)number;
 }
 
-static inline ZxRange py_slice_plan(zx_value args, long long length) {
+typedef struct {
+  int has_start, has_stop;
+  long long first, end, step;
+} PySliceBounds;
+
+static inline PySliceBounds py_slice_unpack(zx_value args) {
   zx_value stride = zxv_get(args, zxv_number(2));
   long long step = py_absent(stride) ? 1 : py_slice_integer(stride);
   if (!step) {
@@ -44,11 +49,22 @@ static inline ZxRange py_slice_plan(zx_value args, long long length) {
   int has_start = !py_absent(start), has_stop = !py_absent(stop);
   long long first = has_start ? py_slice_integer(start) : 0;
   long long end = has_stop ? py_slice_integer(stop) : 0;
+  PySliceBounds bounds = {has_start, has_stop, first, end, step};
+  return bounds;
+}
+
+/* A bound's __index__ may change the length of a mutable sequence. */
+static inline ZxRange py_slice_adjust(PySliceBounds bounds, long long length) {
   ZxRange range;
-  if (!zx_range_plan(length, has_start, first, has_stop, end, step, &range)) {
+  if (!zx_range_plan(length, bounds.has_start, bounds.first, bounds.has_stop,
+                     bounds.end, bounds.step, &range)) {
     py_throw("ValueError", "length should not be negative");
   }
   return range;
+}
+
+static inline ZxRange py_slice_plan(zx_value args, long long length) {
+  return py_slice_adjust(py_slice_unpack(args), length);
 }
 
 /* Slice construction retains bounds verbatim. Conversion belongs to indices,

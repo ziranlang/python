@@ -187,8 +187,17 @@ static Value read_at(Value self, int at) {
   return zx_method(codec, "read", data, at);
 }
 
+static Value slice(Value self, Value args);
+
+static Value slice_bounds(Value key) {
+  return zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
+}
+
 static Value read_item(Value self, Value args) {
   Value key = zx_get(args, 0);
+  if (!py_absent(key) && zx_truth(zx_get(key, "$slice"))) {
+    return slice(self, slice_bounds(key));
+  }
   if (zx_truth(zx_get(self, "$view")) && !zx_length(zx_get(self, "$shape")) &&
       zx_equal(py_type_name(key), "ellipsis")) {
     length(self);
@@ -349,29 +358,17 @@ static Value grow(Value self, Value args) {
 
 /* Visit deleted positions in ascending order so strided deletion takes one
  * pass. A live memoryview pins the data even if it spans only part of it. */
-static Value erase_bytes(Value self, Value args) {
-  Value key = zx_get(args, 0);
+static Value erase_range(Value self, long long next, long long step,
+                         long long remaining) {
+  if (!remaining) {
+    return zx_null();
+  }
   int n = length(self);
-  long long next, step = 1, remaining = 1;
-  if (!py_absent(key) && zx_truth(zx_get(key, "$slice"))) {
-    Value bounds =
-        zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
-    ZxRange range = py_slice_plan(bounds, n);
-    remaining = range.count;
-    if (!remaining) {
-      return zx_null();
-    }
-    next = range.first;
-    if (remaining > 1) {
-      step = range.step;
-      if (step < 0) {
-        next += (remaining - 1) * step;
-        step = -step;
-      }
-    }
-  } else {
-    next = array_position(self, array_integer(key, ARRAY_KEY));
-    n = length(self);
+  if (remaining == 1) {
+    step = 1;
+  } else if (step < 0) {
+    next += (remaining - 1) * step;
+    step = -step;
   }
   if (zx_truth(zx_get(self, "$exports"))) {
     py_throw("BufferError", "Existing exports of data: object cannot be re-sized");
@@ -404,6 +401,17 @@ static Value erase_bytes(Value self, Value args) {
   return zx_null();
 }
 
+static Value erase_bytes(Value self, Value args) {
+  Value key = zx_get(args, 0);
+  if (!py_absent(key) && zx_truth(zx_get(key, "$slice"))) {
+    PySliceBounds bounds = py_slice_unpack(slice_bounds(key));
+    ZxRange range = py_slice_adjust(bounds, length(self));
+    return erase_range(self, range.first, range.step, range.count);
+  }
+  int index = array_position(self, array_integer(key, ARRAY_KEY));
+  return erase_range(self, index, 1, 1);
+}
+
 /* Materialize the right hand side first. It may alias the target, and a
  * bad byte or an exception from an iterator must leave the target intact. */
 static Value replacement_bytes(Value source) {
@@ -432,15 +440,20 @@ static Value replacement_bytes(Value source) {
 }
 
 static Value write_array_slice(Value self, Value key, Value source) {
+  Value args = slice_bounds(key);
+  PySliceBounds bounds = py_slice_unpack(args);
   Value bytes = replacement_bytes(source);
-  int count = zx_length(bytes);
-  if (!count) {
-    return erase_bytes(self, zx_list(key));
+  /* CPython validates the key first and assigns again after converting the
+   * source to a temporary bytearray. Only a distinct bytearray goes directly. */
+  if (zx_equal(source, self) || !zx_truth(zx_get(source, "$buffer")) ||
+      zx_truth(zx_get(source, "$view"))) {
+    bounds = py_slice_unpack(args);
   }
-  int n = length(self);
-  Value bounds =
-      zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
-  ZxRange range = py_slice_plan(bounds, n);
+  int n = length(self), count = zx_length(bytes);
+  ZxRange range = py_slice_adjust(bounds, n);
+  if (!count) {
+    return erase_range(self, range.first, range.step, range.count);
+  }
   Value data = zx_get(self, "$data");
   if (count == range.count) {
     /* Keep the same storage so every outstanding view sees the write. */
@@ -655,7 +668,8 @@ static Value slice(Value self, Value args) {
     length(self);
     py_throw("TypeError", "invalid indexing of 0-dim memory");
   }
-  ZxRange range = py_slice_plan(args, rows(self));
+  PySliceBounds bounds = py_slice_unpack(args);
+  ZxRange range = py_slice_adjust(bounds, rows(self));
   int lo = (int)range.first, count = (int)range.count;
   if (zx_truth(zx_get(self, "$view"))) {
     int width = row_width(self);
